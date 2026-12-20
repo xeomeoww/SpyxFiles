@@ -100,9 +100,6 @@ pub fn ready_line(win_key: bool, own_switcher: bool, combos: bool, log_only: boo
 pub trait Actions {
     /// Opens the Start panel, or closes it when it is open. False when it could not be opened.
     fn toggle_start(&mut self) -> bool;
-    /// Asks Windows to open ITS Start (a tap of the Windows key, sent as an injected event, which the layer ignores). The way out when
-    /// our panel could not open after the layer had already kept Windows' Start shut for this tap.
-    fn windows_start(&mut self);
     /// Opens the switcher for the opening numbered `seq`. False when it could not be opened.
     fn open_switcher(&mut self, scope: Scope, backwards: bool, seq: u16) -> bool;
     /// Win+E: a rustyfiles file window.
@@ -155,9 +152,8 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
             } else if a.toggle_start() {
                 a.log("start: toggled");
             } else {
-                // the mask key already kept Windows' Start shut for this tap: without this the Windows key would do nothing at all
-                a.windows_start();
-                a.log("start: our panel could not be opened; Windows' Start was asked for");
+                // A queued panel can still open. Never replay Win over it.
+                a.log("start: panel unavailable; no second Windows-key tap");
             }
         }
         Posted::Chord { effect: Effect::Open { scope, backwards }, seq } => {
@@ -323,16 +319,6 @@ pub fn handle(p: Posted, log_only: bool, shared: &Shared, a: &mut dyn Actions) {
 
 // ---------------------------------------------------------------- the real actions
 
-/// How long after a tap of the Windows key the window in front is looked at (Windows' Start needs a moment to come up).
-const AFTER_TAP_MS: u64 = 700;
-
-/// Whether a window's description (`rf_win::window::describe`: handle, program, class, title) is Windows' own Start menu or its
-/// search, which is what a tap of the Windows key opens when nothing holds it shut. Pure.
-pub fn is_windows_start(described: &str) -> bool {
-    let d = described.to_ascii_lowercase();
-    d.contains("startmenuexperiencehost.exe") || d.contains("searchhost.exe")
-}
-
 struct GpuiActions<'a> {
     cx: &'a mut App,
     shared: Arc<Shared>,
@@ -340,27 +326,7 @@ struct GpuiActions<'a> {
 
 impl Actions for GpuiActions<'_> {
     fn toggle_start(&mut self) -> bool {
-        let done = crate::dock::toggle_start(self.cx);
-        // Whether the mask key kept Windows' own Start shut cannot be seen from the hook: only from what is in front a moment later
-        // (`rf_win::winkey::mask`: "whether that holds on this Windows build is the first thing the live test looks at"). One line
-        // for each tap that was taken; another window's title is written only when it is Windows' Start.
-        self.cx
-            .spawn(async move |cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(AFTER_TAP_MS)).await;
-                let front = rf_win::window::describe(rf_win::window::foreground());
-                if is_windows_start(&front) {
-                    log::warn!("start: Windows' own Start is in front {AFTER_TAP_MS} ms after the tap ({front}): the mask key did not keep it shut");
-                } else {
-                    log::info!("start: Windows' own Start is not in front {AFTER_TAP_MS} ms after the tap");
-                }
-            })
-            .detach();
-        done
-    }
-
-    fn windows_start(&mut self) {
-        // (the dock's own helper for the logo when our Start is switched off; injected, so the layer does not answer it)
-        rf_win::dock::triggers::start_menu();
+        crate::dock::toggle_start(self.cx)
     }
 
     fn open_switcher(&mut self, scope: Scope, backwards: bool, seq: u16) -> bool {
@@ -818,7 +784,7 @@ mod win_e_tests {
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring in the toolkit's own `test` attribute, which replaces the standard one)
-    use super::{Actions, Settings, clip_panel_takes, combos_wanted, handle, is_windows_start, log_only_from, ready_line, wanted, windows_switcher_takes_full_screen};
+    use super::{Actions, Settings, clip_panel_takes, combos_wanted, handle, log_only_from, ready_line, wanted, windows_switcher_takes_full_screen};
     use rf_win::shellhost::input_panel::View;
     use rf_win::switcher::chord::{Effect, Scope};
     use rf_win::winkey::fakes::FakeCanary;
@@ -833,7 +799,6 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         started: u32,
-        windows_started: u32,
         /// Whether our Start panel can open.
         start_works: bool,
         opened: Vec<(Scope, bool, u16)>,
@@ -862,9 +827,6 @@ mod tests {
         fn toggle_start(&mut self) -> bool {
             self.started += 1;
             self.start_works
-        }
-        fn windows_start(&mut self) {
-            self.windows_started += 1;
         }
         fn open_switcher(&mut self, scope: Scope, backwards: bool, seq: u16) -> bool {
             self.opened.push((scope, backwards, seq));
@@ -1012,29 +974,20 @@ mod tests {
     }
 
     #[test]
-    fn windows_own_start_is_told_from_any_other_window_in_front() {
-        assert!(is_windows_start("0x1a2b StartMenuExperienceHost.exe[4120] Windows.UI.Core.CoreWindow 'Başlat'"));
-        assert!(is_windows_start("0x77 SearchHost.exe[991] Windows.UI.Core.CoreWindow 'Ara'"));
-        assert!(!is_windows_start("0x5 spyxfiles.exe[10] Zed::Window ''"));
-        assert!(!is_windows_start("0x9 chrome.exe[7] Chrome_WidgetWin_1 'start menu experience host - Google'"), "a title does not make it Start");
-        assert!(!is_windows_start("none"));
-    }
-
-    #[test]
     fn a_tap_toggles_the_start_panel_and_says_so() {
         let mut f = Fake { start_works: true, ..Default::default() };
         handle(Posted::StartTap, false, &shared(), &mut f);
-        assert_eq!((f.started, f.windows_started), (1, 0));
+        assert_eq!(f.started, 1);
         assert_eq!(f.lines, vec!["start: toggled"]);
     }
 
     #[test]
-    fn a_tap_whose_panel_could_not_open_asks_windows_for_its_start_and_does_not_say_toggled() {
+    fn an_unconfirmed_panel_never_replays_win() {
         // the mask key had already kept Windows' Start shut for this tap
         let mut f = Fake { start_works: false, ..Default::default() };
         handle(Posted::StartTap, false, &shared(), &mut f);
-        assert_eq!((f.started, f.windows_started), (1, 1));
-        assert_eq!(f.lines, vec!["start: our panel could not be opened; Windows' Start was asked for"]);
+        assert_eq!(f.started, 1);
+        assert_eq!(f.lines, vec!["start: panel unavailable; no second Windows-key tap"]);
     }
 
     #[test]
@@ -1047,7 +1000,7 @@ mod tests {
         handle(Posted::Chord { effect: Effect::Choose, seq: 1 }, true, &s, &mut f);
         handle(Posted::Chord { effect: Effect::Cancel, seq: 1 }, true, &s, &mut f);
         handle(Posted::Lost, true, &s, &mut f);
-        assert_eq!((f.started, f.windows_started, f.opened.len(), f.applied.len(), f.closed), (0, 0, 0, 0, 0), "log-only opens, toggles and applies nothing");
+        assert_eq!((f.started, f.opened.len(), f.applied.len(), f.closed), (0, 0, 0, 0), "log-only opens, toggles and applies nothing");
         assert!(f.lines.iter().all(|l| l.contains("would")), "{:?}", f.lines);
         assert_eq!(f.lines.len(), 4);
         assert_eq!(s.take_reset(), None, "and gives nothing up");

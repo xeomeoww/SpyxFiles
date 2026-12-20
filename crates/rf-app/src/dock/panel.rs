@@ -132,6 +132,7 @@ struct PanelHost {
     /// A window the opener hands over as the one to go back to, and when (see `tray_panel::toggle_overflow_from_keyboard`).
     previous_hint: Option<(isize, Instant)>,
     opened_at: Instant,
+    start_key_at: Option<Instant>,
     been_front: bool,
     mouse_was_down: bool,
     /// A program's own menu was asked for from the open panel (a right click on a hidden tray icon): the panel stays while that
@@ -175,6 +176,7 @@ fn host_global(cx: &mut App) -> &mut PanelHost {
             previous: 0,
             previous_hint: None,
             opened_at: Instant::now(),
+            start_key_at: None,
             been_front: false,
             mouse_was_down: false,
             menu_hold: None,
@@ -428,6 +430,7 @@ pub fn toggle_start_on(mon: MonId, cx: &mut App) {
 pub fn toggle_start_reported(cx: &mut App) -> bool {
     let seen = |cx: &App| panel(cx).map_or(grow_panels::Seen { open: None, waiting: None }, |p| grow_panels::Seen { open: p.open, waiting: p.after });
     let before = seen(cx);
+    host_global(cx).start_key_at = (before.open != Some(PanelId::START)).then(Instant::now);
     // (the Windows key: Start opens on the monitor that has the pointer, but a tap while Start is open CLOSES it, wherever the pointer is)
     let pointer = host::monitor_at_pointer(cx);
     let open_on = before.open.is_some_and(|id| id == PanelId::START).then(|| host::active(cx));
@@ -710,10 +713,28 @@ fn open_panel(id: PanelId, cx: &mut App) {
         });
     })
     .detach();
-    // the watch of an open panel
+    // Only watch for a native Start animation racing this keyboard opening.
+    let key_open = id == PanelId::START && cx.global_mut::<PanelHost>().start_key_at.take()
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(1));
     let watcher = cx.spawn(async move |cx| {
+        let mut attempts = 0;
+        let shown = Instant::now();
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
+            if key_open && attempts < 2 && shown.elapsed() < Duration::from_millis(800)
+                && !geo::any_button_down()
+            {
+                let front = rf_win::window::foreground();
+                if front != 0 && front != hwnd && rf_win::window::is_native_start(front)
+                    && cx.update(|cx| panel(cx).is_some_and(|p| p.serial == serial && p.open == Some(PanelId::START)))
+                    && rf_win::window::foreground() == front
+                {
+                    // Let native Start dismiss itself on focus loss. Never send Escape to the game.
+                    attempts += 1;
+                    rf_win::window::bring_to_front_quietly(hwnd);
+                    log::info!("start: returned focus from Windows Start to the dock panel");
+                }
+            }
             if !cx.update(|cx| watch_once(serial, cx)) {
                 break;
             }

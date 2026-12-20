@@ -474,6 +474,16 @@ pub fn exists(hwnd: isize) -> bool {
     unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(windows::Win32::Foundation::HWND(hwnd as *mut _))).as_bool() }
 }
 
+/// Match the Start executable, never a title or Windows Search.
+pub fn is_native_start(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(windows::Win32::Foundation::HWND(hwnd as *mut _), Some(&mut pid)); }
+    pid != 0 && crate::tasklist::exe_of(pid).is_some_and(|p| {
+        p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("StartMenuExperienceHost.exe"))
+    })
+}
+
 /// The window in front (0 when none).
 pub fn foreground() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
