@@ -8,11 +8,11 @@
 Browse two folders side by side, peek inside archives and preview files with a tap of the spacebar.</p>
 
 <p align="center">
-  <a href="https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.7/SpyxFiles-1.3.7-Setup.exe"><img alt="Download SpyxFiles 1.3.7 for Windows x64" src="https://img.shields.io/badge/Download_for_Windows_x64-v1.3.7-3876ed?style=for-the-badge&amp;logo=github&amp;labelColor=171c29"></a>
+  <a href="https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.11/SpyxFiles-1.3.11-Setup.exe"><img alt="Download SpyxFiles 1.3.11 for Windows x64" src="https://img.shields.io/badge/Download_for_Windows_x64-v1.3.11-3876ed?style=for-the-badge&amp;logo=github&amp;labelColor=171c29"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/xeomeoww/SpyxFiles/releases/tag/v1.3.7">Release notes</a> ·
+  <a href="https://github.com/xeomeoww/SpyxFiles/releases/tag/v1.3.11">Release notes</a> ·
   <a href="#how-fast">Performance</a> ·
   <a href="#what-it-does">Features</a> ·
   <a href="#directlook">DirectLook</a> ·
@@ -147,17 +147,25 @@ The dock, Start panel and desktop are optional. You can try the dock while Explo
 - **HyperGlass** draws translucent backgrounds behind desktop panels.
 - **Desktop** can display files and shortcuts. Changing the Windows shell is a separate experimental setting.
 
-Version 1.3.7 releases idle Dock panels and previews and improves Start menu focus over fullscreen apps. Behavior can vary by game.
+Version 1.3.11 adds optional [Game Mode for Marvel Rivals](#game-mode-for-marvel-rivals) and improves how the Dock handles rapid Windows-key taps.
 
 </details>
 
 ## Getting started
 
-1. Download [SpyxFiles-1.3.7-Setup.exe](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.7/SpyxFiles-1.3.7-Setup.exe) for **Windows 11 x64**. The installer is unsigned. You can check its SHA-256 against the [release checksum](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.7/SHA256SUMS.txt).
+1. Download [SpyxFiles-1.3.11-Setup.exe](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.11/SpyxFiles-1.3.11-Setup.exe) for **Windows 11 x64**. The installer is unsigned. You can check its SHA-256 against the [release checksum](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.11/SHA256SUMS.txt).
 2. Run setup. Choose whether to create a desktop shortcut and whether SpyxFiles should handle folders and <kbd>Win</kbd> + <kbd>E</kbd> while open. Both options start checked on a fresh install.
 3. Open SpyxFiles, press <kbd>Win</kbd> + <kbd>E</kbd>, then close the last file window and try the shortcut again. Explorer should now open, even if SpyxFiles stays in the tray.
 
 **Upgrading from a SpyxFiles beta?** Back up any settings you want to keep, then uninstall the beta through Windows Installed apps before running this installer.
+
+## Game Mode for Marvel Rivals
+
+Enable the Dock and its Start menu during setup or in **Settings → Dock**. Select **Manage Game Mode** and approve the Windows prompt once using your own administrator account. Tap the Windows key to open SpyxFiles Start and tap again to return to the game.
+
+Game Mode installs a helper in Program Files and creates a per-user scheduled task that runs with administrator privileges at sign-in. It watches for Marvel Rivals and the running SpyxFiles Dock. Keep the Dock running with Windows-key handling enabled. Other games have not been tested.
+
+Use **Manage Game Mode** again to remove the helper and task. Uninstalling SpyxFiles also requests their removal. Windows will ask for administrator approval.
 
 ## Choose when Explorer opens
 
@@ -190,13 +198,13 @@ Finish active transfers, then go to **Windows Settings → Apps → Installed ap
 
 ## Build from source
 
-Use 64-bit Windows, the stable Rust MSVC toolchain, Visual Studio Build Tools with Desktop development with C++ and a Windows SDK, Git, and NSIS 3. Run the following from the repository root in PowerShell.
+Use 64-bit Windows, the stable Rust MSVC toolchain, Visual Studio Build Tools with Desktop development with C++ and a Windows SDK, Git, the .NET Framework 4.x C# compiler, and NSIS 3. Run the following from the repository root in PowerShell.
 
 ```powershell
 .\Build-SpyxFiles.ps1 -MakeNSIS "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
-The script builds the Windows binaries and packages them as `SpyxFiles-1.3.7-Setup.exe`. The Cargo workspace retains upstream target names. The installer assigns the SpyxFiles executable names expected at runtime.
+The script builds the Windows binaries and packages them as `SpyxFiles-1.3.11-Setup.exe`. The Cargo workspace retains upstream target names. The installer assigns the SpyxFiles executable names expected at runtime.
 
 ## Credits and license
 

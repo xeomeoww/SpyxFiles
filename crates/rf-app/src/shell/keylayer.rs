@@ -732,9 +732,13 @@ fn start(cx: &mut App) {
     });
     let beat = cx.spawn(async move |cx| {
         let mut watch = game_start::Watch::default();
+        let mut game_signal = None;
         let mut last_beat = std::time::Instant::now();
+        let mut last_game = None::<std::time::Instant>;
         loop {
-            let delay = if watch.armed() { 40 } else { HEARTBEAT_EVERY_MS };
+            // A second tap often arrives just after the panel hands focus back.
+            let recent = last_game.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+            let delay = if watch.armed() || recent { 25 } else { HEARTBEAT_EVERY_MS };
             cx.background_executor().timer(Duration::from_millis(delay)).await;
             if !cx.update(|cx| {
                 if last_beat.elapsed() >= Duration::from_millis(HEARTBEAT_EVERY_MS) {
@@ -744,6 +748,7 @@ fn start(cx: &mut App) {
                 let Some(host) = cx.try_global::<KeysHost>() else { return false };
                 if host.log_only || !host.service.shared().is_some_and(|s| s.win_on()) {
                     watch = game_start::Watch::default();
+                    game_signal = None;
                     return true;
                 }
                 let front = rf_win::window::foreground();
@@ -754,6 +759,22 @@ fn start(cx: &mut App) {
                         && rf_win::window::foreground() == front {
                         crate::dock::recover_game_start(cx);
                     }
+                }
+                // Keep the tap counter alive while Windows-key handling is enabled.
+                // The companion only masks game taps. Never queue a
+                // tap for later if another app took focus before we consumed it.
+                if game_signal.is_none() {
+                    game_signal = rf_win::game_signal::GameSignal::new().ok();
+                }
+                if watch.armed() { last_game = Some(std::time::Instant::now()); }
+                if game_signal.as_ref().is_some_and(|event| event.take_toggle())
+                    && front != 0
+                    && (rf_win::window::rivals_or_start(front).0 || rf_win::window::app_in_front())
+                    && rf_win::window::foreground() == front
+                {
+                    // This is a real tap, including during a close animation.
+                    // Only shell fallback requests should be open-only.
+                    crate::dock::toggle_start(cx);
                 }
                 true
             }) { break; }

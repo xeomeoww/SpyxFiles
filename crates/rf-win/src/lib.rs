@@ -206,3 +206,5 @@ pub fn process_age_ms() -> u64 {
         t(now).saturating_sub(t(created)) / 10_000
     }
 }
+
+pub mod game_signal;

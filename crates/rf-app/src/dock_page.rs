@@ -23,6 +23,10 @@ use crate::settings_view::{SliderSpec, button, card_body, dropdown, dropdown_wit
 use crate::t;
 use crate::theme::Palette;
 
+#[cfg(windows)]
+#[path = "game_mode.rs"]
+mod game_mode;
+
 /// The groups of the page, in the order they are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
@@ -1156,6 +1160,15 @@ pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, s
             // the parts the file holds off, in one line with its button, right under the one switch
             if e.field == "dock_enabled" {
                 out.extend(held_off_card(p, s));
+                #[cfg(windows)]
+                out.push(shell(p).child(
+                    h_flex().px_4().py_3().gap_4().items_center()
+                        .child(v_flex().flex_1().min_w_0().gap_1()
+                            .child(div().text_sm().child("Game Mode"))
+                            .child(div().text_sm().text_color(p.text_secondary)
+                                .child("Use SpyxFiles Start in Marvel Rivals automatically. Set up once for this account or remove the sign-in helper.")))
+                        .child(button("dock-game-mode", p, "Manage Game Mode", |_, _| game_mode::configure()))
+                ).into_any_element());
             }
             // the weather from the PC's position belongs with the weather city: its card (`dock/weather_card.rs`, a switch and Windows' own
             // permission, which an entry cannot show) follows that row directly instead of standing at the end of the page

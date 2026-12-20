@@ -1,14 +1,17 @@
 Unicode true
+!ifndef RELEASEDIR
+!define RELEASEDIR "target\release"
+!endif
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SpyxFiles"
 Name "SpyxFiles"
-OutFile "SpyxFiles-1.3.7-Setup.exe"
-VIProductVersion "1.3.7.0"
+OutFile "SpyxFiles-1.3.11-Setup.exe"
+VIProductVersion "1.3.11.0"
 VIAddVersionKey /LANG=1033 "ProductName" "SpyxFiles"
 VIAddVersionKey /LANG=1033 "FileDescription" "SpyxFiles Setup"
-VIAddVersionKey /LANG=1033 "ProductVersion" "1.3.7"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.3.7.0"
+VIAddVersionKey /LANG=1033 "ProductVersion" "1.3.11"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.3.11.0"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "MIT License. See LICENSE.txt for original credits."
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\SpyxFiles"
@@ -17,6 +20,8 @@ SetCompressor zlib
 !define MUI_UNICON "assets\SpyxFiles.ico"
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
+Var DockBox
+Var Dock
 Var RouteBox
 Var Route
 Var ShortcutBox
@@ -30,7 +35,7 @@ Page custom Options SaveOptions
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "View license"
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "Remove SpyxFiles, its shortcuts, local settings and cache? Close any active transfers before continuing. Files you manage with SpyxFiles stay in place."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "Remove SpyxFiles, Game Mode, shortcuts, settings and cache? Close any active transfers before continuing. Files you manage with SpyxFiles stay in place."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -51,18 +56,25 @@ Function Options
     ${NSD_CreateLabel} 0 55u 100% 30u "Your existing folder preferences will be kept. Change them in Settings > Advanced > Integration."
     Pop $0
   ${Else}
-    ${NSD_CreateLabel} 12u 73u 96% 31u "Close the last file window to use Windows Explorer again. System locations still open in Explorer."
+    ${NSD_CreateLabel} 12u 71u 96% 22u "Close the last file window to use Windows Explorer again. System locations still open in Explorer."
     Pop $0
+    ${NSD_CreateCheckbox} 0 97u 100% 14u "Enable the Dock and SpyxFiles Start menu for the Windows key"
+    Pop $DockBox
+    ${NSD_SetState} $DockBox $Dock
   ${EndIf}
-  ${NSD_CreateLabel} 0 118u 100% 24u "SpyxFiles 1.3.7  |  64-bit Windows"
+  ${NSD_CreateLabel} 0 118u 100% 24u "SpyxFiles 1.3.11  |  64-bit Windows"
   Pop $0
   nsDialogs::Show
 FunctionEnd
 Function SaveOptions
+  ${If} $DockBox != ""
+    ${NSD_GetState} $DockBox $Dock
+  ${EndIf}
   ${NSD_GetState} $RouteBox $Route
   ${NSD_GetState} $ShortcutBox $Shortcut
 FunctionEnd
 Function .onInit
+  StrCpy $Dock 0
   StrCpy $Shortcut 1
   StrCpy $Route 1
   ${IfNot} ${RunningX64}
@@ -76,7 +88,7 @@ Section
     Abort "This folder already contains data. Choose a clean installation location."
   mine:
   IfFileExists "$INSTDIR\current\rustyfiles.exe" 0 current
-    MessageBox MB_OK "Please uninstall your previous SpyxFiles beta through Installed Apps before installing 1.3.7. Back up any settings you want to keep first." /SD IDOK
+    MessageBox MB_OK "Please uninstall your previous SpyxFiles beta through Installed Apps before installing 1.3.11. Back up any settings you want to keep first." /SD IDOK
     SetErrorLevel 5
     Abort
   current:
@@ -85,14 +97,15 @@ Section
   Sleep 2500
   install:
   SetOutPath "$INSTDIR\current"
-  File /oname=spyxfiles.exe "target\release\rustyfiles.exe"
-  File "target\release\directlook.exe"
-  File /oname=spyxfiles-shellguard.exe "target\release\rustyfiles-shellguard.exe"
-  File /oname=spyxfiles-elevated.exe "target\release\rustyfiles-elevated.exe"
-  File /oname=spyxfiles_dialog.dll "target\release\rustyfiles_dialog.dll"
+  File /oname=spyxfiles.exe "${RELEASEDIR}\rustyfiles.exe"
+  File "${RELEASEDIR}\directlook.exe"
+  File /oname=spyxfiles-shellguard.exe "${RELEASEDIR}\rustyfiles-shellguard.exe"
+  File /oname=spyxfiles-elevated.exe "${RELEASEDIR}\rustyfiles-elevated.exe"
+  File /oname=spyxfiles_dialog.dll "${RELEASEDIR}\rustyfiles_dialog.dll"
+  File "${RELEASEDIR}\SpyxGameMode.exe"
   File /oname=LICENSE.txt "LICENSE"
   SetOutPath "$INSTDIR"
-  File /oname=SpyxFiles.exe "target\release\rustyfiles-launcher.exe"
+  File /oname=SpyxFiles.exe "${RELEASEDIR}\rustyfiles-launcher.exe"
   FileOpen $0 "$INSTDIR\.portable" w
   FileClose $0
   FileOpen $0 "$INSTDIR\.spyx-install" w
@@ -106,6 +119,9 @@ Section
   ${Else}
     FileWrite $0 "catch_explorer_windows = false$\r$\n"
   ${EndIf}
+  ${If} $Dock == 1
+    FileWrite $0 "dock_enabled = true$\r$\ndock_one_switch = true$\r$\ndock_own_start = true$\r$\nshell_win_key = true$\r$\n"
+  ${EndIf}
   FileClose $0
   keep:
   ${If} $Shortcut == 1
@@ -114,7 +130,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\SpyxFiles.lnk" "$INSTDIR\SpyxFiles.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "SpyxFiles"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.7"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.11"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\SpyxFiles.exe"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -131,7 +147,14 @@ Section "Uninstall"
     Abort "Cannot verify this SpyxFiles installation."
   clean:
     ExecWait '"$INSTDIR\current\spyxfiles.exe" --spyx-uninstall' $0
+    StrCmp $0 0 removegame integrationerror
+  removegame:
+    IfFileExists "$INSTDIR\current\SpyxGameMode.exe" 0 prepare
+    ClearErrors
+    ExecWait '"$INSTDIR\current\SpyxGameMode.exe" --uninstall' $0
+    IfErrors integrationerror
     StrCmp $0 0 prepare
+  integrationerror:
     MessageBox MB_OK "Windows could not remove the integration. Allow helper removal and retry uninstall." /SD IDOK
     SetErrorLevel 3
     Abort
@@ -149,6 +172,7 @@ Section "Uninstall"
     SetErrorLevel 4
     Abort
   done:
+  Delete /REBOOTOK "$INSTDIR\current\SpyxGameMode.exe"
   Delete "$DESKTOP\SpyxFiles.lnk"
   Delete "$INSTDIR\.portable"
   Delete "$INSTDIR\.spyx-install"
