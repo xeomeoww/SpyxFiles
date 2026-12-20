@@ -474,15 +474,37 @@ pub fn exists(hwnd: isize) -> bool {
     unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(windows::Win32::Foundation::HWND(hwnd as *mut _))).as_bool() }
 }
 
-/// Match the Start executable, never a title or Windows Search.
-pub fn is_native_start(hwnd: isize) -> bool {
+mod start_host;
+
+/// Identify a foreground transition without receiving any input from the game.
+pub fn rivals_or_start(hwnd: isize) -> (bool, bool) {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(windows::Win32::Foundation::HWND(hwnd as *mut _), Some(&mut pid)); }
-    pid != 0 && crate::tasklist::exe_of(pid).is_some_and(|p| {
-        p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("StartMenuExperienceHost.exe")
-            || n.eq_ignore_ascii_case("SearchHost.exe"))
-    })
+    if pid == 0 { return (false, false); }
+    let Some(path) = crate::tasklist::exe_of(pid) else { return (false, false) };
+    path.file_name().map(start_host::classify).unwrap_or_default()
+}
+
+/// Switch only to our own visible panel while the same Windows shell host
+/// remains foreground. Never send Alt, Esc or other input to the game.
+pub fn activate_start_panel(panel: isize, shell: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible, SwitchToThisWindow};
+    let target = HWND(panel as *mut _);
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(target, Some(&mut pid)); }
+    if pid != std::process::id() || !unsafe { IsWindowVisible(target).as_bool() }
+        || !is_native_start(shell) || foreground() != shell {
+        return false;
+    }
+    unsafe { SwitchToThisWindow(target, true); }
+    is_foreground(panel)
+}
+
+/// Use the same host list before opening the Dock and while restoring focus.
+pub fn is_native_start(hwnd: isize) -> bool {
+    rivals_or_start(hwnd).1
 }
 
 /// The window in front (0 when none).

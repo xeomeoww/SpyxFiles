@@ -193,7 +193,20 @@ pub fn shutdown(cx: &mut App) {
         return;
     }
     let host = cx.remove_global::<PreviewHost>();
-    if let Some(m) = host.made {
+    discard_window(host.made, cx);
+}
+
+pub(super) fn trim_idle(cache: &mut super::idle_windows::Cache, full: bool, cx: &mut App) {
+    let Some(h) = cx.try_global::<PreviewHost>() else { return };
+    let Some(m) = h.made.as_ref() else { return };
+    if cache.release(m.hwnd, h.generation, !h.shown, full) {
+        let made = cx.global_mut::<PreviewHost>().made.take();
+        discard_window(made, cx);
+    }
+}
+
+fn discard_window(made: Option<Made>, cx: &mut App) {
+    if let Some(m) = made {
         let _ = m.handle.update(cx, |v, window, cx| {
             v.on_hidden(window, cx);
             window.remove_window();

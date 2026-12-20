@@ -82,6 +82,7 @@ mod notif_view;
 pub(crate) mod own_pins;
 pub(crate) mod parts;
 pub(crate) mod parts_status;
+mod idle_windows;
 mod panel;
 pub(crate) mod panel_parts;
 mod plan;
@@ -157,6 +158,12 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 /// (`shell/keylayer.rs`) calls it for a tap of the Windows key. False: it could not open (see `panel::toggle_start_reported`).
 pub fn toggle_start(cx: &mut App) -> bool {
     panel::toggle_start_reported(cx)
+}
+
+pub(crate) fn recover_game_start(cx: &mut App) {
+    if !panel::is_open(cx) && !rf_win::dock::panel::any_button_down() {
+        panel::toggle_start_reported(cx);
+    }
 }
 
 /// Win+A and Win+N: the right island's control centre or notification panel, as a click on its symbol does, on the monitor that has

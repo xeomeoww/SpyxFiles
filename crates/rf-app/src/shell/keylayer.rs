@@ -480,6 +480,8 @@ pub(crate) fn toggle_show_desktop() {
     }
 }
 
+mod game_start;
+
 struct KeysHost {
     service: KeyService<LowLevelHook>,
     log_only: bool,
@@ -729,11 +731,32 @@ fn start(cx: &mut App) {
         }
     });
     let beat = cx.spawn(async move |cx| {
+        let mut watch = game_start::Watch::default();
+        let mut last_beat = std::time::Instant::now();
         loop {
-            cx.background_executor().timer(Duration::from_millis(HEARTBEAT_EVERY_MS)).await;
-            if !cx.update(beat_once) {
-                break;
-            }
+            let delay = if watch.armed() { 40 } else { HEARTBEAT_EVERY_MS };
+            cx.background_executor().timer(Duration::from_millis(delay)).await;
+            if !cx.update(|cx| {
+                if last_beat.elapsed() >= Duration::from_millis(HEARTBEAT_EVERY_MS) {
+                    last_beat = std::time::Instant::now();
+                    if !beat_once(cx) { return false; }
+                }
+                let Some(host) = cx.try_global::<KeysHost>() else { return false };
+                if host.log_only || !host.service.shared().is_some_and(|s| s.win_on()) {
+                    watch = game_start::Watch::default();
+                    return true;
+                }
+                let front = rf_win::window::foreground();
+                if watch.changed(front) {
+                    let (game, start) = rf_win::window::rivals_or_start(front);
+                    if watch.observe(front, (game || crate::dock::is_fullscreen(cx)) && !start
+                        && rf_win::single_instance::front_out_of_reach(), start)
+                        && rf_win::window::foreground() == front {
+                        crate::dock::recover_game_start(cx);
+                    }
+                }
+                true
+            }) { break; }
         }
     });
     cx.set_global(KeysHost { service, log_only, last_ready: String::new(), _beat: beat, _posts: posts });

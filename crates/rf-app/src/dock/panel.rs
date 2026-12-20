@@ -721,7 +721,8 @@ fn open_panel(id: PanelId, cx: &mut App) {
         let shown = Instant::now();
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
-            if key_open && attempts < 2 && shown.elapsed() < Duration::from_millis(800)
+            if key_open && attempts < 2 && (attempts == 0 || shown.elapsed() >= Duration::from_millis(250))
+                && shown.elapsed() < Duration::from_millis(800)
                 && !geo::any_button_down()
             {
                 let front = rf_win::window::foreground();
@@ -731,9 +732,12 @@ fn open_panel(id: PanelId, cx: &mut App) {
                 {
                     // Let native Start dismiss itself on focus loss. Never send Escape to the game.
                     attempts += 1;
-                    rf_win::window::bring_to_front_quietly(hwnd);
-                    cx.update(|cx| focus_start_field(cx));
-                    log::info!("start: restored the search field after Windows Start or Search took focus");
+                    if rf_win::window::activate_start_panel(hwnd, front) {
+                        cx.update(|cx| focus_start_field(cx));
+                        log::info!("start: Dock panel acquired foreground");
+                    } else if attempts == 2 {
+                        log::warn!("start: foreground switch still unconfirmed after two attempts");
+                    }
                 }
             }
             if !cx.update(|cx| watch_once(serial, cx)) {
@@ -1117,6 +1121,28 @@ fn start_state_changed(id: PanelId, open: bool, cx: &mut App) {
     }
     let Some(left) = host::left_island_on(host::active(cx), cx).or_else(|| panel(cx).and_then(|p| p.left.clone())) else { return };
     left.update(cx, |l, cx| l.panel_changed(open, cx));
+}
+
+/// Removing the slot lets toggle_made recreate the renderer on the next open.
+pub(super) fn trim_idle(cache: &mut super::idle_windows::Cache, full: bool, cx: &mut App) {
+    let Some(p) = panel(cx) else { return };
+    let mut expired = Vec::new();
+    for slot in &p.slots {
+        let id = slot.id;
+        let idle = p.open != Some(id) && p.after != Some(id)
+            && !more::is_making(id) && !grow_host::active_for(id, cx);
+        if cache.release(slot.hwnd, p.serial, idle, full) {
+            expired.push(id);
+        }
+    }
+    for id in expired {
+        let p = cx.global_mut::<PanelHost>();
+        if p.open == Some(id) || p.after == Some(id) { continue; }
+        let Some(index) = p.slots.iter().position(|slot| slot.id == id) else { continue };
+        let slot = p.slots.swap_remove(index);
+        if id == PanelId::START { p.start = None; }
+        slot.hooks.remove(cx);
+    }
 }
 
 /// The dock ends: the panels' windows go with it.

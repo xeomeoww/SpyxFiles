@@ -9,7 +9,7 @@ try {
     if ($LASTEXITCODE) { throw "Cargo build failed" }
     & $MakeNSIS /V2 SpyxFiles.nsi
     if ($LASTEXITCODE) { throw "Installer build failed" }
-    Get-FileHash -Algorithm SHA256 .\SpyxFiles-1.3.3-Setup.exe
+    Get-FileHash -Algorithm SHA256 .\SpyxFiles-1.3.7-Setup.exe
 } finally {
     Pop-Location
 }
