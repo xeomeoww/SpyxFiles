@@ -12,7 +12,7 @@
 //! 2. A key-up follows its key-down: a release is swallowed if and only if the press was (the chord's set of swallowed keys decides,
 //!    and it is consulted for every release, also while the layer stands down, and by the key's own identity: Ctrl pressed in between
 //!    does not change which key a release is).
-//! 3. Alt, the Windows keys and the modifiers themselves are never swallowed, neither pressed nor released. Win+anything passes.
+//! 3. Modifier events pass except a bare Win release replaced by the matching ordered release batch.
 //! 4. Injected events pass except for Win+E and Win+Space when rustyfiles owns the shortcut. The dock's Start tap and the mask key still pass.
 //! 5. When the switcher could not be opened the chord is given up at once: Alt+Tab goes to Windows until Alt is released.
 //! 6. LOG ONLY (`RUSTYFILES_KEYS_LOG_ONLY=1`): the layer decides and posts, so that the interface can log, but swallows nothing and
@@ -79,8 +79,8 @@ pub struct KeyLayer {
     remote_keys: [Option<bool>; 2],
     /// The keys whose press was swallowed and whose release is still to come, indexed by `combo_slot`.
     combo_down: [bool; 23],
-    /// The mask key was sent for the current Windows-key hold to keep native Start closed.
-    hold_masked: bool,
+    /// The mask key was sent for the current Windows-key hold because a chord of ours took a key.
+    combo_masked: bool,
     /// The clipboard panel's keys whose press was swallowed and whose release is still to come, indexed by `ClipKey::index`.
     clip_down: [bool; 9],
     /// The Esc of Ctrl+Shift+Esc was swallowed and its release is still to come (rule 10).
@@ -103,7 +103,7 @@ impl KeyLayer {
             remote_win: [false; 2],
             remote_keys: [None; 2],
             combo_down: [false; 23],
-            hold_masked: false,
+            combo_masked: false,
             clip_down: [false; 9],
             task_manager_down: false,
             probe: None,
@@ -227,7 +227,7 @@ impl KeyLayer {
         if k.late {
             self.win.observe_unseen(k.vk, k.down, k.injected());
             if !self.win.any_down() {
-                self.hold_masked = false;
+                self.combo_masked = false;
             }
         } else if (win_key || self.shared.win_e_on()) && !stale {
             let shell_combos = win_key && self.shared.combos_on();
@@ -240,27 +240,25 @@ impl KeyLayer {
                 self.held.rwin = false;
                 self.shared.set_believed(self.held.tracked());
             }
-            let alt = k.flags & LLKHF_ALTDOWN != 0;
+            let alt = k.flags & LLKHF_ALTDOWN != 0 || self.held.lalt || self.held.ralt;
             let modifier_held = k.mods.shift() || k.mods.ctrl() || alt;
             // (Win+Shift+S needs to know that Shift is the ONLY modifier held)
             let shift_only = k.mods.shift() && !k.mods.ctrl() && !alt;
-            // Queue the mask at the beginning of a possible tap. Waiting for
-            // key-up can let Explorer process the release before the mask.
-            if win_key && !modifier_held && !log_only && k.down && !k.injected()
-                && matches!(k.vk, VK_LWIN | VK_RWIN) && !self.win.any_down()
-            {
-                self.hold_masked = self.mask.send();
-                if !self.hold_masked {
-                    self.shared.note_mask_failed();
-                }
-            }
             match self.win.feed_ex(k.vk, k.down, k.injected(), modifier_held, shift_only, shell_combos) {
                 WinOutcome::Tap if win_key => {
-                    // Retry a refused press once. If Windows blocks both attempts,
-                    // leave the tap to Windows instead of opening two menus.
-                    if log_only || self.hold_masked || self.mask.send() {
+                    // From a key-down callback the mask can arrive before Win is down.
+                    // From key-up it can arrive too late. Queue the mask and the matching
+                    // release together. Only replace the physical release after full success.
+                    self.combo_masked = false;
+                    if log_only {
                         self.shared.post(Posted::StartTap);
+                    } else if self.mask.release_tap(k.vk) {
+                        self.note(k, false);
+                        self.shared.post(Posted::StartTap);
+                        return true;
                     } else {
+                        // In particular, an elevated foreground may reject the batch.
+                        // Always pass the original up in that case. Never post a second menu.
                         self.shared.note_mask_failed();
                     }
                 }
@@ -272,8 +270,8 @@ impl KeyLayer {
                         || (win_key && self.shared.panel_on(c)) =>
                 {
                     // one mask for the hold: the system will see the Windows key go down and up with nothing between
-                    if !self.hold_masked {
-                        self.hold_masked = true;
+                    if !self.combo_masked {
+                        self.combo_masked = true;
                         self.send_mask(log_only);
                     }
                     if let Some(slot) = combo_slot(k.vk) {
@@ -285,13 +283,13 @@ impl KeyLayer {
                 _ => {}
             }
             if !self.win.any_down() {
-                self.hold_masked = false;
+                self.combo_masked = false;
             }
         } else {
             // (not looking, but the held Windows keys are still tracked: see the method)
             self.win.observe_unseen(k.vk, k.down, k.injected());
             if !self.win.any_down() {
-                self.hold_masked = false;
+                self.combo_masked = false;
             }
         }
         if taken {
@@ -439,7 +437,7 @@ impl KeyLayer {
         }
     }
 
-    /// Keeps what the layer believes about the tracked keys (the Windows keys and Alt, which are never swallowed). The keyboard's own
+    /// Keeps what the layer believes about the tracked keys (the Windows keys and Alt, including replaced releases). The keyboard's own
     /// state, which the heartbeat compares this with, follows every one of their events, injected ones too.
     fn note(&mut self, k: &RawKey, swallowed: bool) {
         if swallowed {
@@ -570,12 +568,12 @@ mod tests {
     // ---------------------------------------------------------------- the Windows key
 
     #[test]
-    fn a_clean_tap_of_the_windows_key_sends_the_mask_once_posts_one_start_toggle_and_lets_both_events_pass() {
+    fn a_clean_tap_replaces_only_the_release_and_posts_one_toggle() {
         let mut r = rig();
         assert!(!r.win_down(VK_LWIN), "the press is never swallowed");
-        assert_eq!(r.mask.sent(), 1, "one early mask per unmodified Win press");
-        assert!(!r.win_up(VK_LWIN), "the release passes");
-        assert_eq!(r.mask.sent(), 1, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0, "nothing is sent on the press");
+        assert!(r.win_up(VK_LWIN), "the batch already released Win");
+        assert_eq!(r.mask.sent(), 1, "the mask went in during the release's callback, before the release was let through");
         assert_eq!(r.posted(), vec![Posted::StartTap]);
     }
 
@@ -599,13 +597,13 @@ mod tests {
     fn the_right_windows_key_taps_too() {
         let mut r = rig();
         r.win_down(VK_RWIN);
-        r.win_up(VK_RWIN);
+        assert!(r.win_up(VK_RWIN));
         assert_eq!(r.posted(), vec![Posted::StartTap]);
         assert_eq!(r.mask.sent(), 1);
     }
 
     #[test]
-    fn win_plus_anything_is_never_touched_nothing_swallowed_nothing_posted() {
+    fn win_plus_anything_is_never_touched_nothing_swallowed_nothing_sent_nothing_posted() {
         let mut r = rig();
         for letter in [A, 0x45 /* E */, 0x44 /* D */, 0x4C /* L */, 0x09 /* Tab */, 0x31 /* 1 */] {
             assert!(!r.win_down(VK_LWIN));
@@ -613,7 +611,7 @@ mod tests {
             assert!(!r.feed.push_raw(letter, 0x1E, 0, false));
             assert!(!r.win_up(VK_LWIN));
         }
-        assert_eq!(r.mask.sent(), 6, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0);
         assert_eq!(r.posted(), vec![]);
     }
 
@@ -1029,7 +1027,7 @@ mod tests {
         r.shared.beat(false); // the interface is back
         r.win_down(VK_LWIN); // auto-repeat
         assert!(!r.win_up(VK_LWIN));
-        assert_eq!(r.mask.sent(), 1, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0, "no mask: Windows' own Start is not ours to touch for a chord");
         assert_eq!(r.posted(), vec![]);
         // and the layer is usable at once
         r.win_down(VK_LWIN);
@@ -1080,23 +1078,11 @@ mod tests {
         r.mask.refuse.store(true, std::sync::atomic::Ordering::Relaxed);
         r.win_down(VK_LWIN);
         assert!(!r.win_up(VK_LWIN), "the release still passes");
-        assert_eq!(r.shared.mask_failures(), 2);
-        assert!(r.posted().is_empty(), "do not open both menus when input is refused");
-        r.mask.refuse.store(false, std::sync::atomic::Ordering::Relaxed);
-        r.win_down(VK_RWIN);
-        r.win_up(VK_RWIN);
-        assert_eq!(r.posted(), vec![Posted::StartTap]);
-    }
-
-    #[test]
-    fn failed_press_is_retried_once_on_release() {
-        let mut r = rig();
-        r.mask.refuse.store(true, std::sync::atomic::Ordering::Relaxed);
-        r.win_down(VK_LWIN);
+        assert_eq!(r.shared.mask_failures(), 1);
         assert!(r.posted().is_empty());
         r.mask.refuse.store(false, std::sync::atomic::Ordering::Relaxed);
-        assert!(!r.win_up(VK_LWIN));
-        assert_eq!(r.mask.sent(), 2);
+        assert!(!r.win_down(VK_RWIN));
+        assert!(r.win_up(VK_RWIN));
         assert_eq!(r.posted(), vec![Posted::StartTap]);
     }
 
@@ -1162,7 +1148,7 @@ mod tests {
                 } else {
                     assert!(r.posted().is_empty());
                 }
-                assert_eq!(r.mask.sent(), 1, "one early mask per unmodified Win press");
+                assert_eq!(r.mask.sent(), u32::from(shell));
             }
         }
     }
@@ -1330,14 +1316,14 @@ mod tests {
     }
 
     #[test]
-    fn with_the_chords_not_ours_every_key_passes_with_only_the_press_mask() {
+    fn with_the_chords_not_ours_every_key_passes_and_nothing_is_masked() {
         // the setting for the chords is off (an Explorer shell answers them itself)
         let mut r = rig_with(true, false, false);
         r.win_down(VK_LWIN);
         assert!(!r.feed.push_raw(KEY_E, SCAN_E, 0, true));
         assert!(!r.feed.push_raw(KEY_E, SCAN_E, 0, false));
         r.win_up(VK_LWIN);
-        assert_eq!(r.mask.sent(), 1, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0);
         assert_eq!(r.posted(), vec![]);
         // and with the Windows-key setting off altogether, the chords are not looked at either
         let mut r = rig_with(false, true, false);
@@ -1373,7 +1359,7 @@ mod tests {
         // (a key a program sent while the Windows key is held makes the hold a chord, as it does for Windows' own Start: a hotkey
         // daemon sends one in place of the key it took, issue 2308; it is still not answered as a chord of ours)
         assert!(r.posted().is_empty());
-        assert_eq!(r.mask.sent(), 4, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0);
     }
 
     #[test]
@@ -1395,7 +1381,7 @@ mod tests {
         assert!(r.feed.push_raw(KEY_E, SCAN_E, 0, true));
         r.feed.push_raw(KEY_E, SCAN_E, 0, false);
         r.win_up(VK_LWIN);
-        assert_eq!(r.shared.mask_failures(), 2);
+        assert_eq!(r.shared.mask_failures(), 1);
         assert_eq!(r.posted().len(), 1);
     }
 
@@ -1441,7 +1427,7 @@ mod tests {
         probe.set(VK_LWIN, false); // released where the hook could not see it
         assert!(!r.feed.push_raw(KEY_E, SCAN_E, 0, true), "a typed e passes");
         assert!(!r.feed.push_raw(KEY_E, SCAN_E, 0, false));
-        assert_eq!(r.mask.sent(), 1, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0, "no mask is sent for a chord that never was");
         assert_eq!(r.posted(), vec![], "nothing is opened");
         // the belief was repaired: the hold is over for the layer, and the next tap is a tap
         r.win_down(VK_LWIN);
@@ -1527,7 +1513,7 @@ mod tests {
         r.feed.push_raw(VK_LSHIFT, SCAN_SHIFT, 0, false);
         r.feed.push_raw(VK_LCONTROL, 0x1D, 0, false);
         r.win_up(VK_LWIN);
-        assert_eq!(r.mask.sent(), 3, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0);
         assert_eq!(r.posted(), vec![]);
     }
 
@@ -1541,7 +1527,7 @@ mod tests {
         assert!(!r.feed.push_raw(KEY_S, SCAN_S, 0, false));
         r.feed.push_raw(VK_LSHIFT, SCAN_SHIFT, 0, false);
         r.win_up(VK_LWIN);
-        assert_eq!(r.mask.sent(), 1, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0);
         assert_eq!(r.posted(), vec![]);
         // and with the Windows-key setting off altogether it is not looked at either
         let mut off = rig_with(false, false, false);
@@ -1588,7 +1574,7 @@ mod tests {
         assert!(!r.feed.push_raw(KEY_S, SCAN_S, LLKHF_INJECTED, true));
         assert!(!r.feed.push_raw(KEY_S, SCAN_S, LLKHF_INJECTED, false));
         assert_eq!(r.posted(), vec![]);
-        assert_eq!(r.mask.sent(), 1, "one early mask per unmodified Win press");
+        assert_eq!(r.mask.sent(), 0);
     }
 
     #[test]
@@ -1614,7 +1600,7 @@ mod tests {
         assert!(!beside.feed.push_raw(VK_I, SCAN_I, 0, false));
         beside.win_up(VK_LWIN);
         assert_eq!(beside.posted(), vec![]);
-        assert_eq!(beside.mask.sent(), 1, "one early mask per unmodified Win press");
+        assert_eq!(beside.mask.sent(), 0);
     }
 
     #[test]
@@ -1662,7 +1648,7 @@ mod tests {
         assert!(!beside.feed.push_raw(VK_R, SCAN_R, 0, false));
         beside.win_up(VK_LWIN);
         assert_eq!(beside.posted(), vec![]);
-        assert_eq!(beside.mask.sent(), 1, "one early mask per unmodified Win press");
+        assert_eq!(beside.mask.sent(), 0);
 
         // A stale Windows-key belief must not swallow a plain typed `r`
         let probe = Arc::new(crate::winkey::fakes::FakeProbe::default());
@@ -1872,7 +1858,6 @@ mod tests {
         r.shared.set_win_e(true);
         assert!(!r.feed.push_raw(VK_LWIN, 0x5b, LLKHF_INJECTED, true));
         assert!(!r.win_down(VK_LWIN));
-        assert_eq!(r.mask.sent(), 1, "early mask for the physical Win press");
         probe.set(VK_LWIN, true);
         for (vk, scan) in [(VK_E, 0x12), (VK_SPACE, 0x39)] {
             assert!(!r.feed.push_raw(vk, scan, LLKHF_INJECTED, true));
@@ -1880,7 +1865,7 @@ mod tests {
         }
         assert!(!r.win_up(VK_LWIN));
         assert!(r.posted().is_empty());
-        assert_eq!(r.mask.sent(), 1, "remote keys must not add any masks");
+        assert_eq!(r.mask.sent(), 0);
     }
 
     // ---------------------------------------------------------------- the clipboard panel's keys (rule 9)

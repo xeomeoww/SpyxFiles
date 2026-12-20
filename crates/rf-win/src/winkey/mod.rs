@@ -13,12 +13,12 @@
 //! | `layer.rs` | the hook callback: swallow or pass each event, post what happened | no lock, no allocation, no logging, no COM, nothing that waits |
 //! | `shared.rs` | the atomics shared with the interface thread: settings, heartbeat, full-screen, resets | atomics only |
 //! | `queue.rs` | the ring through which the callback posts to the interface | one writer, one reader, never blocks |
-//! | `mask.rs` | the mask key: the ONE `SendInput` of the layer | virtual key 0xE8 only |
+//! | `mask.rs` | the mask key: the ONE `SendInput` of the layer | 0xE8 pair, optionally followed by matching Win-up |
 //! | `service.rs` | install, remove, heartbeat, notice a dropped hook, dispatcher thread | on the interface thread |
 //! | `fakes.rs` | stand-ins for tests and the windowless probe | send and read nothing |
 //!
-//! What it never does: register a hotkey, send any key other than the mask, log or store or forward a key, or swallow a Windows key,
-//! Alt or a modifier. The tests below scan the sources for the first four, each as its own test.
+//! A bare Win tap is completed by a masked release batch. No Win press is generated.
+//! Shortcuts keep their physical release. No key is logged or stored.
 
 pub mod fakes;
 pub mod layer;
@@ -75,7 +75,7 @@ mod scans {
     }
 
     #[test]
-    fn the_only_send_input_in_the_keyboard_layer_is_the_mask_keys() {
+    fn the_keyboard_layer_uses_only_the_checked_mask_batch() {
         let mut calls = Vec::new();
         for (name, text) in sources() {
             let code = code_of(text);
@@ -91,7 +91,7 @@ mod scans {
         assert_eq!(calls, vec![("mask.rs", 1)], "exactly one SendInput call, in mask.rs");
         let mask = code_of(include_str!("mask.rs"));
         assert_eq!(mask.matches("wVk:").count(), 1, "one key is described");
-        assert!(mask.contains("wVk: VIRTUAL_KEY(MASK_VK)"), "and it is the mask key");
+        assert!(mask.contains("let mask = VIRTUAL_KEY(MASK_VK)"), "and it is the mask key");
         assert_eq!(mask.matches("VIRTUAL_KEY(").count(), 1, "no other virtual key is built there");
     }
 

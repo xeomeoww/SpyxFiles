@@ -284,11 +284,11 @@ unsafe extern "system" fn hook_proc(code: i32, wp: windows::Win32::Foundation::W
     if code >= 0 {
         // SAFETY: for a WH_KEYBOARD_LL hook with code >= 0, lparam points to a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
-        // Our early mask can arrive during a hold. Pass it to Windows without
-        // treating it as a third-party shortcut. Other injected keys still count.
-        if info.vkCode == u32::from(crate::winkey::MASK_VK)
-            && info.flags.0 & LLKHF_INJECTED != 0
-            && info.dwExtraInfo == crate::winkey::mask::MASK_TAG
+        // Our tagged mask and replacement Win-up must reach Windows, but must
+        // not change the remote-key state or produce a second panel toggle.
+        if info.flags.0 & LLKHF_INJECTED != 0 && info.dwExtraInfo == crate::winkey::mask::MASK_TAG
+            && (info.vkCode == u32::from(crate::winkey::MASK_VK)
+                || (matches!(info.vkCode, 0x5B | 0x5C) && info.flags.0 & 0x80 != 0))
         {
             return unsafe { CallNextHookEx(None, code, wp, lp) };
         }

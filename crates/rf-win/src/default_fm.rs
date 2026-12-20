@@ -25,9 +25,19 @@ fn set_shell_class_verb(base: &Key, exe: &str, clsid: &str, shell_name: &str) ->
 /// Registers `exe` under `classes_root` (normally `CLASSES`; tests pass a scratch key).
 pub fn enable(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     let base = CURRENT_USER.create(classes_root)?;
-    let cmd = format!("\"{exe}\" \"%1\"");
-    set_command(&base, r"Folder\shell\open\command", &cmd)?;
-    set_command(&base, r"Folder\shell\explore\command", &cmd)?;
+    // Folder also covers virtual pages like Programs and Features. Let the
+    // existing Explorer browser navigate those pages, with its own history.
+    for (class, ..) in HANDLER_CLASSES {
+        let shell = base.create(format!(r"{class}\shell"))?;
+        let prior = shell.get_string("").unwrap_or_default();
+        let backup = CURRENT_USER.create(backup_key(classes_root))?;
+        if !prior.eq_ignore_ascii_case(DISK_VERB) {
+            backup.set_string(format!("{class}PreviousVerb"), &prior)?;
+        }
+        set_command(&base, &format!(r"{class}\shell\{DISK_VERB}\command"), &format!("\"{exe}\" \"%1\""))?;
+        shell.set_string("", DISK_VERB)?;
+    }
+    remove_legacy_verbs(classes_root);
     set_command(&base, &format!(r"{WIN_E_CLSID}\shell\opennewwindow\command"), &format!("\"{exe}\""))?;
     for (clsid, shell_name) in SHELL_CLASS_VERBS {
         set_shell_class_verb(&base, exe, clsid, shell_name)?;
@@ -164,6 +174,10 @@ pub fn other_folder_handler(classes_root: &str) -> Option<OtherHandler> {
 /// Puts our command in the place of another program's folder handler (`Directory\shell`), keeping its values to be put back by
 /// [`disable`]. This is what the "use rustyfiles anyway" choice does.
 pub fn take_over_folders(exe: &str, classes_root: &str) -> anyhow::Result<()> {
+    if ours(classes_root, r"Directory\shell\SpyxFiles.open") {
+        // The dedicated verb already outranks the previous default.
+        return Ok(());
+    }
     let base = CURRENT_USER.create(classes_root)?;
     let backup = CURRENT_USER.create(backup_key(classes_root))?;
     for (class, default_name, open_name, saved_name) in HANDLER_CLASSES {
@@ -189,7 +203,9 @@ pub fn take_over_folders(exe: &str, classes_root: &str) -> anyhow::Result<()> {
 
 /// The exe our `Folder\shell\open` command points at (None when not enabled).
 pub fn registered_exe(classes_root: &str) -> Option<std::path::PathBuf> {
-    let v = CURRENT_USER.open(format!(r"{classes_root}\Folder\shell\open\command")).and_then(|k| k.get_string("")).ok()?;
+    let v = [r"Directory\shell\SpyxFiles.open", r"Folder\shell\open"].into_iter()
+        .filter_map(|verb| verb_command(classes_root, verb))
+        .find(|v| v.to_lowercase().contains("spyxfiles"))?;
     let v = v.trim();
     let exe = match v.strip_prefix('"') {
         Some(rest) => rest.split('"').next()?,
@@ -209,10 +225,14 @@ pub fn heal(current: &str, classes_root: &str) -> bool {
     if !std::path::Path::new(current).exists() {
         return false;
     }
+    // Migrate only our own older global registration on upgrade.
+    if ours(classes_root, r"Folder\shell\open") || ours(classes_root, r"Folder\shell\explore") {
+        return enable(current, classes_root).is_ok();
+    }
     match registered_exe(classes_root) {
         Some(old) if !old.exists() => enable(current, classes_root).is_ok(),
         Some(_) => false,
-        None if verb_command(classes_root, r"Folder\shell\explore").is_some_and(|c| c.to_lowercase().contains("spyxfiles")) => {
+        None if ours(classes_root, r"Drive\shell\SpyxFiles.open") => {
             enable(current, classes_root).is_ok()
         }
         None => false,
@@ -339,6 +359,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_folder_registration_migrates_without_replacing_virtual_pages() {
+        let root = format!(r"Software\SpyxFiles-test-legacy-{}\Classes", std::process::id());
+        let base = CURRENT_USER.create(&root).unwrap();
+        let exe = r"C:\x\spyxfiles.exe";
+        set_command(&base, r"Folder\shell\open\command", exe).unwrap();
+        set_command(&base, r"Folder\shell\explore\command", r"C:\other\other.exe").unwrap();
+        let shell = base.create(r"Directory\shell").unwrap();
+        shell.set_string("", "Previous").unwrap();
+        enable(exe, &root).unwrap();
+        enable(exe, &root).unwrap();
+        assert!(verb_command(&root, r"Folder\shell\open").is_none());
+        assert_eq!(shell.get_string("").unwrap(), DISK_VERB);
+        assert!(ours(&root, r"Drive\shell\SpyxFiles.open"));
+        disable(&root).unwrap();
+        assert_eq!(shell.get_string("").unwrap(), "Previous");
+        assert_eq!(verb_command(&root, r"Folder\shell\explore").unwrap(), r"C:\other\other.exe");
+        assert!(!is_enabled(&root));
+        let _ = CURRENT_USER.remove_tree(root.trim_end_matches(r"\Classes"));
+    }
+
+    #[test]
     fn enable_disable_in_scratch_key() {
         let root = format!(r"Software\rustyfiles-test-{}\Classes", std::process::id());
         enable(r"C:\x\spyxfiles.exe", &root).unwrap();
@@ -367,10 +408,15 @@ mod tests {
         assert!(ours(&root, &format!(r"{RECYCLE_BIN_CLSID}\shell\open")));
         assert!(ours(&root, &format!(r"{THIS_PC_CLSID}\shell\open")));
         assert!(!add_archives(r"C:\x\spyxfiles.exe", &root)); // nothing left to do
-        // the open verb lost while the explore verb is ours: written again whole (issue 97)
-        let _ = base.remove_tree(r"Folder\shell\open\command");
+        // the directory command lost while the drive verb is ours: written again whole (issue 97)
+        assert!(verb_command(&root, r"Folder\shell\open").is_none());
+        assert!(verb_command(&root, r"Folder\shell\explore").is_none());
+        let _ = base.remove_tree(r"Directory\shell\SpyxFiles.open\command");
         assert!(!is_enabled(&root));
-        assert!(heal(&std::env::current_exe().unwrap().display().to_string(), &root));
+        let fake = std::env::temp_dir().join(format!("spyxfiles-repair-{}.exe", std::process::id()));
+        std::fs::File::create_new(&fake).unwrap();
+        assert!(heal(&fake.display().to_string(), &root));
+        std::fs::remove_file(fake).unwrap();
         assert!(is_enabled(&root));
         disable(&root).unwrap();
         assert!(!is_enabled(&root));
@@ -425,7 +471,7 @@ mod tests {
         enable(r"C:\yok\spyxfiles.exe", &root).unwrap();
         assert_eq!(registered_exe(&root), Some(std::path::PathBuf::from(r"C:\yok\spyxfiles.exe")));
         // current_exe is a test binary: name it like the app for the "is it ours" check
-        let fake = std::env::temp_dir().join(format!("rustyfiles-heal-{}.exe", std::process::id()));
+        let fake = std::env::temp_dir().join(format!("spyxfiles-heal-{}.exe", std::process::id()));
         std::fs::copy(&me, &fake).unwrap();
         assert!(heal(&fake.display().to_string(), &root));
         assert_eq!(registered_exe(&root), Some(fake.clone()));

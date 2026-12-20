@@ -1,17 +1,6 @@
-//! The mask key: the ONE key this layer ever sends.
-//!
-//! WHY. Windows opens its Start menu (and lights up a program's menu bar) when the Windows key or Alt goes down and comes up with no
-//! other key between. When the layer takes a tap of the Windows key for its own Start, or lets go of Alt after Alt+Tab, it puts one
-//! harmless key between the press and the release - virtual key 0xE8, which no keyboard has and no program uses - so that the
-//! system sees "something happened in between" and keeps Windows' own Start shut. (AutoHotkey does the same; its documentation
-//! recommends the same key.) Down and up go in one `SendInput` call, so nothing else can slip between them.
-//!
-//! It is sent from inside the hook callback, before the release is let through: the system has not yet committed the release being
-//! processed, so the mask lands before it. Whether that holds on this Windows build is the first thing the live test looks at.
-//! The event comes back through the hook flagged as injected, which every part of the layer ignores. `dwExtraInfo` carries a tag
-//! as well, for anybody who wants to tell it from other injected keys.
-//!
-//! This is the only place in the product's keyboard layer that sends input; a test scans the sources for it.
+//! Mask Alt and handled chords with a neutral key. For a bare Win tap,
+//! queue the mask and matching Win-up in a single ordered input batch.
+//! This layer never generates a Windows-key press.
 
 /// The key that is sent: nothing on a keyboard, nothing a program reacts to.
 pub const MASK_VK: u16 = 0xE8;
@@ -24,27 +13,69 @@ pub trait MaskSender: Send + Sync {
     /// Sends the mask key (down and up). False when the system did not take both events (a window of a higher integrity level can
     /// refuse input from a program of a lower one).
     fn send(&self) -> bool;
+    /// True only if the mask pair AND matching release were queued.
+    fn release_tap(&self, vk: u32) -> bool;
 }
 
 /// The real thing: `SendInput` of the mask key. Constructed by the shell host; never by a test.
 pub struct SendInputMask;
 
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN, VK_RWIN,
+};
+
+fn batch(release: Option<u32>) -> Option<([INPUT; 3], usize)> {
+    let key = |vk, scan, flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: MASK_TAG } },
+    };
+    let mask = VIRTUAL_KEY(MASK_VK);
+    let mut inputs = [key(mask, 0, KEYBD_EVENT_FLAGS(0)), key(mask, 0, KEYEVENTF_KEYUP), INPUT::default()];
+    let Some(vk) = release else { return Some((inputs, 2)) };
+    let (win, scan) = match vk {
+        super::machine::VK_LWIN => (VK_LWIN, 0x5b),
+        super::machine::VK_RWIN => (VK_RWIN, 0x5c),
+        _ => return None,
+    };
+    inputs[2] = key(win, scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP);
+    Some((inputs, 3))
+}
+
+fn submit(release: Option<u32>) -> bool {
+    let Some((inputs, count)) = batch(release) else { return false };
+    // The release is last. A partial insertion never consumes the real key-up.
+    unsafe { SendInput(&inputs[..count], std::mem::size_of::<INPUT>() as i32) as usize == count }
+}
+
 impl MaskSender for SendInputMask {
-    fn send(&self) -> bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY};
-        let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(MASK_VK), wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: MASK_TAG } },
-        };
-        let inputs = [key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)];
-        // SAFETY: `inputs` is a valid slice of INPUT and the size is the size of one INPUT.
-        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) as usize == inputs.len() }
-    }
+    fn send(&self) -> bool { submit(None) }
+    fn release_tap(&self, vk: u32) -> bool { submit(Some(vk)) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_matching_win_up_can_follow_the_mask_pair() {
+        assert_eq!(batch(None).unwrap().1, 2);
+        for vk in 0..=255 {
+            let Some((events, count)) = batch(Some(vk)) else {
+                assert!(!matches!(vk, 0x5b | 0x5c));
+                continue;
+            };
+            assert!(matches!(vk, 0x5b | 0x5c));
+            assert_eq!(count, 3);
+            for (i, input) in events.into_iter().enumerate() {
+                assert_eq!(input.r#type, INPUT_KEYBOARD);
+                let k = unsafe { input.Anonymous.ki };
+                assert_eq!(k.dwExtraInfo, MASK_TAG);
+                assert_eq!(k.wVk.0, if i < 2 { MASK_VK } else { vk as u16 });
+                assert_eq!(k.dwFlags, [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP][i]);
+            }
+        }
+    }
 
     #[test]
     fn the_mask_key_is_the_one_no_keyboard_has() {

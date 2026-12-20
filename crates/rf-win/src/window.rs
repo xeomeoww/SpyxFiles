@@ -480,7 +480,8 @@ pub fn is_native_start(hwnd: isize) -> bool {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(windows::Win32::Foundation::HWND(hwnd as *mut _), Some(&mut pid)); }
     pid != 0 && crate::tasklist::exe_of(pid).is_some_and(|p| {
-        p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("StartMenuExperienceHost.exe"))
+        p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("StartMenuExperienceHost.exe")
+            || n.eq_ignore_ascii_case("SearchHost.exe"))
     })
 }
 

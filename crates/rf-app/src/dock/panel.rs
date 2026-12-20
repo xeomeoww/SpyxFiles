@@ -732,7 +732,8 @@ fn open_panel(id: PanelId, cx: &mut App) {
                     // Let native Start dismiss itself on focus loss. Never send Escape to the game.
                     attempts += 1;
                     rf_win::window::bring_to_front_quietly(hwnd);
-                    log::info!("start: returned focus from Windows Start to the dock panel");
+                    cx.update(|cx| focus_start_field(cx));
+                    log::info!("start: restored the search field after Windows Start or Search took focus");
                 }
             }
             if !cx.update(|cx| watch_once(serial, cx)) {

@@ -25,6 +25,10 @@ impl FakeMask {
 }
 
 impl MaskSender for FakeMask {
+    fn release_tap(&self, vk: u32) -> bool {
+        assert!(matches!(vk, 0x5b | 0x5c));
+        self.send()
+    }
     fn send(&self) -> bool {
         self.sent.fetch_add(1, Ordering::Relaxed);
         !self.refuse.load(Ordering::Relaxed)

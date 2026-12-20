@@ -7,11 +7,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.2/SpyxFiles-1.3.2-Setup.exe"><img alt="Download SpyxFiles 1.3.2 for Windows x64" src="https://img.shields.io/badge/Download_for_Windows_x64-v1.3.2-3876ed?style=for-the-badge&amp;logo=github&amp;labelColor=171c29"></a>
+  <a href="https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.3/SpyxFiles-1.3.3-Setup.exe"><img alt="Download SpyxFiles 1.3.3 for Windows x64" src="https://img.shields.io/badge/Download_for_Windows_x64-v1.3.3-3876ed?style=for-the-badge&amp;logo=github&amp;labelColor=171c29"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/xeomeoww/SpyxFiles/releases/tag/v1.3.2">Release notes</a> ·
+  <a href="https://github.com/xeomeoww/SpyxFiles/releases/tag/v1.3.3">Release notes</a> ·
   <a href="#folder-routing">Win + E</a> ·
   <a href="#what-it-does">Features</a> ·
   <a href="#directlook">DirectLook</a> ·
@@ -134,13 +134,13 @@ The dock, Start panel and desktop are optional. You can try the dock while Explo
 - **HyperGlass** draws translucent backgrounds behind desktop panels.
 - **Desktop** can display files and shortcuts. Changing the Windows shell is a separate experimental setting.
 
-Version 1.3.2 removes the second Windows-key tap that could open both Start menus. If Windows Start takes focus as the custom panel opens, SpyxFiles briefly tries to return focus to its panel. Full-screen games may handle keyboard input differently.
+Version 1.3.3 changes how the Dock handles a Windows-key tap and restores the search field if Windows Start or Search takes focus as the panel opens. The default file manager now redirects disk folders and drives while leaving Control Panel navigation to Windows. Full-screen games may handle keyboard input differently.
 
 </details>
 
 ## Getting started
 
-1. Download [SpyxFiles-1.3.2-Setup.exe](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.2/SpyxFiles-1.3.2-Setup.exe) for **Windows 11 x64**. The installer is unsigned. You can check its SHA-256 against the [release checksum](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.2/SHA256SUMS.txt).
+1. Download [SpyxFiles-1.3.3-Setup.exe](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.3/SpyxFiles-1.3.3-Setup.exe) for **Windows 11 x64**. The installer is unsigned. You can check its SHA-256 against the [release checksum](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.3/SHA256SUMS.txt).
 2. Run setup. Choose whether to create a desktop shortcut and whether SpyxFiles should handle folders and <kbd>Win</kbd> + <kbd>E</kbd> while open. Both options start checked on a fresh install.
 3. Open SpyxFiles, press <kbd>Win</kbd> + <kbd>E</kbd>, then close the last file window and try the shortcut again. Explorer should now open, even if SpyxFiles stays in the tray.
 
@@ -183,7 +183,7 @@ Use 64-bit Windows, the stable Rust MSVC toolchain, Visual Studio Build Tools wi
 .\Build-SpyxFiles.ps1 -MakeNSIS "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
-The script builds the Windows binaries and packages them as `SpyxFiles-1.3.2-Setup.exe`. The Cargo workspace retains upstream target names. The installer assigns the SpyxFiles executable names expected at runtime.
+The script builds the Windows binaries and packages them as `SpyxFiles-1.3.3-Setup.exe`. The Cargo workspace retains upstream target names. The installer assigns the SpyxFiles executable names expected at runtime.
 
 ## Credits and license
 

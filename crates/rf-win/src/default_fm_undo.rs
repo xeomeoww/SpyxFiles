@@ -106,14 +106,36 @@ pub fn give_back_folders(classes_root: &str) {
     let _ = CURRENT_USER.remove_tree(backup_key(classes_root));
 }
 
+pub const DISK_VERB: &str = "SpyxFiles.open";
+
+pub fn remove_legacy_verbs(classes_root: &str) {
+    if let Ok(base) = CURRENT_USER.create(classes_root) {
+        for verb in [r"Folder\shell\open", r"Folder\shell\explore"] {
+            if ours(classes_root, verb) {
+                let _ = base.remove_tree(verb);
+            }
+        }
+    }
+}
+
 /// Removes our overrides (the system defaults under HKLM take over again), and gives another program's folder handler back when we
 /// had taken its place.
 pub fn disable(classes_root: &str) -> anyhow::Result<()> {
     let base = CURRENT_USER.create(classes_root)?;
-    for sub in [r"Folder\shell\open", r"Folder\shell\explore", WIN_E_CLSID] {
-        // missing keys are fine
-        let _ = base.remove_tree(sub);
+    remove_legacy_verbs(classes_root);
+    for (class, ..) in HANDLER_CLASSES {
+        let verb = format!(r"{class}\shell\{DISK_VERB}");
+        if !ours(classes_root, &verb) { continue; }
+        let shell = base.create(format!(r"{class}\shell"))?;
+        if shell.get_string("").is_ok_and(|v| v.eq_ignore_ascii_case(DISK_VERB)) {
+            let old = CURRENT_USER.open(backup_key(classes_root))
+                .and_then(|k| k.get_string(format!("{class}PreviousVerb"))).unwrap_or_default();
+            if old.is_empty() { let _ = shell.remove_value(""); } else { shell.set_string("", &old)?; }
+        }
+        let _ = base.remove_tree(verb);
     }
+    let win_e = format!(r"{WIN_E_CLSID}\shell\opennewwindow");
+    if ours(classes_root, &win_e) { let _ = base.remove_tree(win_e); }
     // Only our open verbs go. The rest of each class may hold a choice of the user.
     for (clsid, _) in SHELL_CLASS_VERBS {
         if ours(classes_root, &format!(r"{clsid}\shell\open")) {
@@ -127,9 +149,5 @@ pub fn disable(classes_root: &str) -> anyhow::Result<()> {
 }
 
 pub fn is_enabled(classes_root: &str) -> bool {
-    CURRENT_USER
-        .open(format!(r"{classes_root}\Folder\shell\open\command"))
-        .and_then(|k| k.get_string(""))
-        .map(|v| v.to_lowercase().contains("spyxfiles"))
-        .unwrap_or(false)
+    ours(classes_root, r"Directory\shell\SpyxFiles.open") || ours(classes_root, r"Folder\shell\open")
 }
