@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="416" viewBox="0 0 1080 416" role="img" aria-labelledby="title">
+<title id="title">Upstream test of opening a folder with 100,000 files</title>
+<defs>
+<linearGradient id="bg" x2="1" y2=".48"><stop stop-color="#0a0e16"/><stop offset="1" stop-color="#121d34"/></linearGradient>
+<linearGradient id="bar"><stop stop-color="#4581fa"/><stop offset="1" stop-color="#87caff"/></linearGradient>
+<pattern id="grid" width="120" height="180" patternUnits="userSpaceOnUse"><path d="M0 0V180" stroke="#889dca" stroke-opacity=".26" stroke-width="2"/></pattern>
+</defs>
+<rect width="1080" height="416" rx="20" fill="url(#bg)"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#f3f6ff">
+<g font-size="16" fill="#97bfff" letter-spacing="2" font-weight="600"><text x="44" y="46">SPYXFILES  /  UPSTREAM TEST</text><text x="1036" y="46" text-anchor="end">WINDOWS 11</text></g>
+<text x="44" y="107" font-size="43" font-weight="700">Opening a folder with 100,000 files</text>
+<text x="44" y="143" font-size="20" fill="#b6c3dc">Time until the file list settled, in milliseconds. Shorter bars are faster.</text>
+<g transform="translate(322 174)"><rect width="601" height="165" fill="url(#grid)"/>
+<rect y="12" width="50.5" height="23" rx="5" fill="url(#bar)"/>
+<rect y="70" width="118.5" height="23" rx="5" fill="url(#bar)"/>
+<rect y="128" width="574" height="23" rx="5" fill="#8595b4"/></g>
+<g font-size="20">
+<text x="44" y="205">RustyFiles · running</text><text x="44" y="263">RustyFiles · fresh start</text><text x="44" y="321">Windows File Explorer</text>
+<g text-anchor="end" font-weight="700"><text x="1036" y="205" fill="#95cbff">101 ms</text><text x="1036" y="263" fill="#95cbff">237 ms</text><text x="1036" y="321">1,148 ms</text></g></g>
+<path d="M44 353H1036" stroke="#34435c"/>
+<text x="44" y="389" font-size="17" fill="#bbc8df">RustyFiles 1.1.5  ·  Median of three runs  ·  Ryzen 7 9800X3D  ·  32 GB RAM  ·  NVMe SSD</text>
+</g></svg>

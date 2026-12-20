@@ -1,10 +1,11 @@
 <p align="center">
-  <img src="assets/cover.png" alt="SpyxFiles — a file manager for Windows 11. Windows key plus E." width="100%">
+  <img src="assets/SpyxFiles.png" alt="SpyxFiles logo" width="112">
 </p>
 
-<p align="center">
-  <strong>Open folders in SpyxFiles while you work. Close the last window to get Explorer back.</strong>
-</p>
+<h1 align="center">SpyxFiles</h1>
+
+<p align="center"><strong>A fast file explorer for Windows 11, built in Rust.</strong><br>
+Browse two folders side by side, peek inside archives and preview files with a tap of the spacebar.</p>
 
 <p align="center">
   <a href="https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.3/SpyxFiles-1.3.3-Setup.exe"><img alt="Download SpyxFiles 1.3.3 for Windows x64" src="https://img.shields.io/badge/Download_for_Windows_x64-v1.3.3-3876ed?style=for-the-badge&amp;logo=github&amp;labelColor=171c29"></a>
@@ -12,7 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/xeomeoww/SpyxFiles/releases/tag/v1.3.3">Release notes</a> ·
-  <a href="#folder-routing">Win + E</a> ·
+  <a href="#how-fast">Performance</a> ·
   <a href="#what-it-does">Features</a> ·
   <a href="#directlook">DirectLook</a> ·
   <a href="#ferry">Ferry</a> ·
@@ -22,22 +23,34 @@
   <a href="https://github.com/xeomeoww/SpyxFiles/issues">Report a problem</a>
 </p>
 
-## Folder routing
+| Find files fast | Work across folders | Preview before you open |
+| :--- | :--- | :--- |
+| Search by name across drives. Pin a project or tag files by color so you can get back to them quickly. | Drag a tab into its own window, compare two panes, or gather files on the Shelf before moving them together. | Press **Space** to preview a file. Select two images and press **Space** again to compare them side by side. |
 
-<img src="assets/routing.png" width="100%" alt="With temporary routing on, Win+E opens SpyxFiles until the last file window closes. Then it opens Explorer.">
+<img src="assets/projects-dark.png" width="100%" alt="Projects folder in Details view with pinned folders, file types, sizes and modification dates">
 
-Choose **Use SpyxFiles only while open** during setup. Keep **Always use SpyxFiles** off so Explorer takes over when you close the last file window. [See all three modes](#choose-when-explorer-opens).
+*Details view with the optional HyperGlass background. [Upstream interface example](https://github.com/gelenmedya/rustyfiles/blob/v1.3.1/docs/readme/projects-dark.png).*
 
 ## How fast
 
-Open **Settings → Speed test** to compare file managers on your PC. Try an empty folder first, then a large folder to see how the file count affects opening time.
+![Upstream folder-opening results for 100,000 files. RustyFiles took 101 ms running in the background and 237 ms from a fresh start. Windows File Explorer took 1,148 ms.](assets/folder-times.svg)
+
+SpyxFiles builds on [RustyFiles](https://github.com/gelenmedya/rustyfiles/tree/v1.3.1#how-fast). The chart shows the original project's published measurements for **RustyFiles 1.1.5**. SpyxFiles performance can differ. To check your own machine, open **Settings → Speed test**.
 
 <details>
-<summary><strong>How to read the results</strong></summary>
+<summary><strong>Folder sizes, timings and test setup</strong></summary>
 
-The timer starts when a folder is requested. SpyxFiles watches the test window and waits for the image to stay unchanged for half a second. It reports the time of the last visible change, excluding that final wait.
+| Folder | RustyFiles already running | RustyFiles fresh start | Windows File Explorer |
+| :--- | ---: | ---: | ---: |
+| Empty | 52 ms | 180 ms | 972 ms |
+| 1,000 files | 52 ms | 195 ms | 1,147 ms |
+| 10,000 files | 55 ms | 216 ms | 1,088 ms |
+| 100,000 files | 101 ms | 237 ms | 1,148 ms |
+| 2,000 pictures | 49 ms | 191 ms | 1,152 ms |
 
-Compare runs with the same folders and background settings. Starting a new process and opening a window in an already running app measure different things. [View the measurement code](crates/rf-win/src/bench.rs).
+The upstream team timed how long it took for a new window to display a stable folder listing. Each result is the median of three runs after a warm-up on a Windows 11 PC with a Ryzen 7 9800X3D, 32 GB of RAM and an NVMe SSD. Windows had cached the files in both cases. A fresh start means the app process had to launch.
+
+[Published results and methodology](https://github.com/gelenmedya/rustyfiles/blob/v1.3.1/README.md#how-fast) · [Speed test source](crates/rf-win/src/bench.rs)
 
 </details>
 
