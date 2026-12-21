@@ -8,11 +8,11 @@
 Browse two folders side by side, peek inside archives and preview files with a tap of the spacebar.</p>
 
 <p align="center">
-  <a href="https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.12/SpyxFiles-1.3.12-Setup.exe"><img alt="Download SpyxFiles 1.3.12 for Windows x64" src="https://img.shields.io/badge/Download_for_Windows_x64-v1.3.12-3876ed?style=for-the-badge&amp;logo=github&amp;labelColor=171c29"></a>
+  <a href="https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.13/SpyxFiles-1.3.13-Setup.exe"><img alt="Download SpyxFiles 1.3.13 for Windows x64" src="https://img.shields.io/badge/Download_for_Windows_x64-v1.3.13-3876ed?style=for-the-badge&amp;logo=github&amp;labelColor=171c29"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/xeomeoww/SpyxFiles/releases/tag/v1.3.12">Release notes</a> ·
+  <a href="https://github.com/xeomeoww/SpyxFiles/releases/tag/v1.3.13">Release notes</a> ·
   <a href="#how-fast">Performance</a> ·
   <a href="#what-it-does">Features</a> ·
   <a href="#directlook">DirectLook</a> ·
@@ -147,13 +147,13 @@ The dock, Start panel and desktop are optional. You can try the dock while Explo
 - **HyperGlass** draws translucent backgrounds behind desktop panels.
 - **Desktop** can display files and shortcuts. Changing the Windows shell is a separate experimental setting.
 
-In 1.3.12, search Settings for **Game Mode** or **Marvel Rivals** to open the [Game Mode controls](#game-mode-for-marvel-rivals).
+In Settings, search for **Game Mode** or **Marvel Rivals** to open the [Game Mode controls](#game-mode-for-marvel-rivals).
 
 </details>
 
 ## Getting started
 
-1. Download [SpyxFiles-1.3.12-Setup.exe](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.12/SpyxFiles-1.3.12-Setup.exe) for **Windows 11 x64**. The installer is unsigned. You can check its SHA-256 against the [release checksum](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.12/SHA256SUMS.txt).
+1. Download [SpyxFiles-1.3.13-Setup.exe](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.13/SpyxFiles-1.3.13-Setup.exe) for **Windows 11 x64**. The installer is unsigned. You can check its SHA-256 against the [release checksum](https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.13/SHA256SUMS.txt).
 2. Run setup. Choose whether to create a desktop shortcut and whether SpyxFiles should handle folders and <kbd>Win</kbd> + <kbd>E</kbd> while open. Both options start checked on a fresh install.
 3. Open SpyxFiles, press <kbd>Win</kbd> + <kbd>E</kbd>, then close the last file window and try the shortcut again. Explorer should now open, even if SpyxFiles stays in the tray.
 
@@ -204,7 +204,7 @@ Use 64-bit Windows, the stable Rust MSVC toolchain, Visual Studio Build Tools wi
 .\Build-SpyxFiles.ps1 -MakeNSIS "C:\Program Files (x86)\NSIS\makensis.exe"
 ```
 
-The script builds the Windows binaries and packages them as `SpyxFiles-1.3.12-Setup.exe`. The Cargo workspace retains upstream target names. The installer assigns the SpyxFiles executable names expected at runtime.
+The script builds the Windows binaries and packages them as `SpyxFiles-1.3.13-Setup.exe`. The Cargo workspace retains upstream target names. The installer assigns the SpyxFiles executable names expected at runtime.
 
 ## Credits and license
 

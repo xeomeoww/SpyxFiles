@@ -1803,7 +1803,7 @@ pub fn main() {
         }
         // updates from GitHub Releases (installed copies only)
         installer::set_beta_updates(cx.global::<settings::Settings>().beta_updates);
-        installer::spawn_checks(cx, |cx| cx.refresh_windows());
+        settings_view::schedule_release_checks(cx);
         // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
         if !bar_preview {
             addons_page::start_checks(cx);

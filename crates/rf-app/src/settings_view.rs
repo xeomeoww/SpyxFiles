@@ -6733,162 +6733,126 @@ fn open_url(url: &'static str) {
     });
 }
 
-/// Update status and the button that fits it (Settings → About).
-fn update_card(p: &Palette, s: &Settings) -> AnyElement {
-    use crate::installer::State;
-    let state = crate::installer::state();
-    let text = match &state {
-        State::NotInstalled => t!("Bu kopya kurulum programıyla kurulmadı: güncellemeleri GitHub'dan indirin.").to_string(),
-        State::Store => t!("Güncellemeleri Microsoft Store getirir.").to_string(),
-        State::StoreUpdate => t!("Microsoft Store'da yeni sürüm var.").to_string(),
-        State::Idle => t!("Güncellemeler GitHub'dan gelir.").to_string(),
-        State::Checking => t!("Denetleniyor…").to_string(),
-        State::UpToDate => t!("SpyxFiles güncel.").to_string(),
-        State::Available(v) => format!("{} {v}", t!("Yeni sürüm var:")),
-        // (the percent sign where the language puts it: issue 1114, "%85" in a language that writes "85%")
-        State::Downloading(v, pct) => format!("{} {v} · {}", t!("İndiriliyor:"), crate::i18n::pct(*pct as f32)),
-        State::Ready(v) => format!("{} {v}. {}", t!("İndirildi:"), t!("Yeniden başlatınca uygulanır.")),
-        State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
-    };
-    let control = match state {
-        State::NotInstalled => button("upd-web", p, t!("Sürümler sayfası"), |_, _| open_url(RELEASES_URL)),
-        // (the app's own page in the Store, Store ID 9N240DPGLG00: its updates are offered there)
-        State::Store => h_flex()
-            .gap_2()
-            .child(button("upd-check", p, t!("Güncellemeleri denetle"), |window, cx| {
-                check_updates_now(cx);
-                window.refresh();
-            }))
-            .child(button("upd-store", p, t!("Microsoft Store'da aç"), |_, _| open_url(STORE_PAGE)))
-            .into_any_element(),
-        State::StoreUpdate => button("upd-store", p, t!("Microsoft Store'da aç"), |_, _| open_url(STORE_PAGE)),
-        // Looking again stays possible here too: a release that came out after the download is taken instead, so the one restart
-        // lands on the newest version (the user, 2026-12-08: "there is no button to check again once a new version was found")
-        State::Ready(_) => h_flex()
-            .gap_2()
-            .child(button("upd-again", p, t!("Yeniden denetle"), |window, cx| {
-                check_updates_now(cx);
-                window.refresh();
-            }))
-            .child(button("upd-restart", p, t!("Yeniden başlat ve güncelle"), |_, cx| {
-                crate::installer::restart_to_update_saving(cx);
-            }))
-            .into_any_element(),
-        // (found while "Download updates automatically" is off: downloaded only when asked). Looking again stays possible: a newer
-        // release may have come out since (discussion 675: the card kept offering 1.0.5 while 1.0.6 was out)
-        State::Available(_) => h_flex()
-            .gap_2()
-            .child(button("upd-again", p, t!("Yeniden denetle"), |window, cx| {
-                check_updates_now(cx);
-                window.refresh();
-            }))
-            .child(button("upd-download", p, t!("İndir"), |window, cx| {
-                download_update_now(cx);
-                window.refresh();
-            }))
-            .into_any_element(),
-        State::Checking | State::Downloading(..) => div().into_any_element(),
-        _ => button("upd-check", p, t!("Güncellemeleri denetle"), |window, cx| {
-            check_updates_now(cx);
-            window.refresh();
-        }),
-    };
-    let _ = s;
-    let icon = match state {
-        State::Available(_) | State::Downloading(..) => L::Download,
-        State::Ready(_) => L::CircleCheck,
-        _ => L::RefreshCw,
-    };
-    // behind the row: a light sweeping while checking, a bar filling while downloading, full when done
-    let tint = p.accent;
-    let layer = match state {
-        // The sweep runs at the display's rate: drawn at the slow redraw's pace it stuttered at about 5 frames a second (user,
-        // 2026-12-04). It asks for frames only while the card is on screen.
-        State::Checking => Some(
-            glow(tint, 0.22)
-                .w(relative(0.3))
-                .with_animation(
-                    "upd-sweep",
-                    Animation::new(std::time::Duration::from_millis(1200)).repeat().with_easing(ease_in_out),
-                    |el, t| el.left(relative(-0.3 + 1.3 * t)),
-                )
-                .into_any_element(),
-        ),
-        State::Downloading(_, pct) => Some(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(relative(pct as f32 / 100.0))
-                .overflow_hidden()
-                .bg(tint.opacity(0.18))
-                .child(
-                    // a soft highlight running along the filled part, at the display's rate: it asks for frames only while the card
-                    // is on screen (a hidden or closed Settings window draws nothing)
-                    glow(tint, 0.2).w(px(120.)).with_animation(
-                        "upd-run",
-                        Animation::new(std::time::Duration::from_millis(1000)).repeat(),
-                        |el, t| el.left(relative(-0.2 + 1.2 * t)),
-                    ),
-                )
-                .into_any_element(),
-        ),
-        State::Ready(_) => Some(div().absolute().inset_0().bg(tint.opacity(0.14)).into_any_element()),
-        _ => None,
-    };
-    shell(p)
-        .relative()
-        .overflow_hidden()
-        .when(matches!(state, State::Ready(_)), |d| d.border_color(tint.opacity(0.6)))
-        .children(layer)
-        .child(card_body(p, icon, t!("Güncellemeler").into(), Some(text.into()), Some(control)))
-        .into_any_element()
-}
-
-/// A soft band of light: transparent at both edges, `alpha` in the middle.
-fn glow(c: Hsla, alpha: f32) -> Div {
-    let half = |from: f32, to: f32| {
-        div().flex_1().h_full().bg(linear_gradient(90., linear_color_stop(c.opacity(from), 0.), linear_color_stop(c.opacity(to), 1.)))
-    };
-    div().absolute().top_0().bottom_0().flex().child(half(0., alpha)).child(half(alpha, 0.))
-}
-
-/// "Check for updates": runs off the UI thread and redraws while it checks, and downloads what it finds only while "Download
-/// updates automatically" is on (off: the card offers a Download button, `installer::check`).
-/// The Store edition's page in the Microsoft Store (Store ID from Partner Center): updates are installed there.
+const LATEST_RELEASE_URL: &str = "https://github.com/xeomeoww/SpyxFiles/releases/latest";
+const RELEASE_API: &str = "https://api.github.com/repos/xeomeoww/SpyxFiles/releases/latest";
 pub(crate) const STORE_PAGE: &str = "ms-windows-store://pdp/?ProductId=9N240DPGLG00";
 
-pub(crate) fn check_updates_now(cx: &mut App) {
-    // (the beta switch as it is now: the check itself runs off this thread)
-    crate::installer::set_beta_updates(cx.global::<Settings>().beta_updates);
-    let download = cx.global::<Settings>().auto_update;
-    cx.spawn(async move |cx| {
-        let run = cx.background_executor().spawn(async move { crate::installer::check(download) });
-        crate::installer::redraw_while_busy(cx).await;
-        run.await;
-        cx.update(|cx| cx.refresh_windows());
-    })
-    .detach();
+#[derive(Default)]
+enum ReleaseCheck {
+    #[default]
+    Idle,
+    Checking,
+    Current,
+    Available(String),
+    Failed,
 }
 
-/// The card's Download button: the update the check found is downloaded now, off the UI thread.
-fn download_update_now(cx: &mut App) {
-    cx.spawn(async move |cx| {
-        let run = cx.background_executor().spawn(async { crate::installer::download_available() });
-        crate::installer::redraw_while_busy(cx).await;
-        run.await;
-        cx.update(|cx| cx.refresh_windows());
-    })
-    .detach();
+impl Global for ReleaseCheck {}
+
+fn stable_version(tag: &str) -> Option<[u32; 3]> {
+    let mut parts = tag.strip_prefix('v').unwrap_or(tag).split('.');
+    let version = [parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?];
+    parts.next().is_none().then_some(version)
 }
 
-const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
+fn newer_release(body: &str, current: &str) -> Option<ReleaseCheck> {
+    let release: serde_json::Value = serde_json::from_str(body).ok()?;
+    let tag = release.get("tag_name")?.as_str()?;
+    let expected = format!("SpyxFiles-{}-Setup.exe", tag.strip_prefix('v').unwrap_or(tag));
+    if !release.get("assets")?.as_array()?.iter().any(|asset| asset["name"].as_str() == Some(expected.as_str())) {
+        return None;
+    }
+    Some(if stable_version(tag)? > stable_version(current)? {
+        ReleaseCheck::Available(tag.to_owned())
+    } else {
+        ReleaseCheck::Current
+    })
+}
+
+fn check_spyxfiles_release() -> Option<ReleaseCheck> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .into();
+    let body = agent.get(RELEASE_API)
+        .header("User-Agent", concat!("SpyxFiles/", env!("CARGO_PKG_VERSION")))
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .ok()?
+        .body_mut()
+        .read_to_string()
+        .ok()?;
+    newer_release(&body, env!("CARGO_PKG_VERSION"))
+}
+
+pub(crate) fn schedule_release_checks(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let timer = cx.background_executor().clone();
+        timer.timer(std::time::Duration::from_secs(15)).await;
+        loop {
+            cx.update(check_updates_now);
+            timer.timer(std::time::Duration::from_secs(4 * 60 * 60)).await;
+        }
+    }).detach();
+}
+
+fn check_updates_now(cx: &mut App) {
+    if matches!(cx.try_global::<ReleaseCheck>(), Some(ReleaseCheck::Checking)) {
+        return;
+    }
+    cx.set_global(ReleaseCheck::Checking);
+    cx.spawn(async move |cx| {
+        let result = cx.background_executor().spawn(async { check_spyxfiles_release() }).await;
+        cx.update(|cx| {
+            cx.set_global(result.unwrap_or(ReleaseCheck::Failed));
+            cx.refresh_windows();
+        });
+    }).detach();
+}
+
+fn update_card(p: &Palette, cx: &App) -> AnyElement {
+    let state = cx.try_global::<ReleaseCheck>().unwrap_or(&ReleaseCheck::Idle);
+    let text = match state {
+        ReleaseCheck::Idle => "Check GitHub for the latest stable SpyxFiles installer.".to_owned(),
+        ReleaseCheck::Checking => "Checking for updates…".to_owned(),
+        ReleaseCheck::Current => "SpyxFiles is up to date.".to_owned(),
+        ReleaseCheck::Available(version) => format!("SpyxFiles {version} is available."),
+        ReleaseCheck::Failed => "Could not check for updates. Try again or open GitHub Releases.".to_owned(),
+    };
+    let controls = h_flex().gap_2()
+        .children((!matches!(state, ReleaseCheck::Checking)).then(|| {
+            button("upd-check", p, "Check for updates", |window, cx| {
+                check_updates_now(cx);
+                window.refresh();
+            })
+        }))
+        .child(button("upd-web", p, if matches!(state, ReleaseCheck::Available(_)) { "Get update" } else { "Releases page" }, |_, _| {
+            open_url(LATEST_RELEASE_URL);
+        }));
+    card(p, L::RefreshCw, t!("Güncellemeler"), Some(&text), controls.into_any_element())
+}
+
+#[cfg(test)]
+mod release_check_tests {
+    use super::{newer_release, ReleaseCheck};
+
+    #[test]
+    fn stable_release_requires_spyxfiles_installer_and_compares_numerically() {
+        let release = r#"{"tag_name":"v1.3.12","assets":[{"name":"SpyxFiles-1.3.12-Setup.exe"}]}"#;
+        assert!(matches!(newer_release(release, "1.3.9"), Some(ReleaseCheck::Available(_))));
+        assert!(matches!(newer_release(release, "1.3.12"), Some(ReleaseCheck::Current)));
+        assert!(matches!(newer_release(release, "2.0.0"), Some(ReleaseCheck::Current)));
+        assert!(newer_release(&release.replace("SpyxFiles-", "rustyfiles-"), "1.3.9").is_none());
+        assert!(newer_release(&release.replace("v1.3.12", "v1.3.12-beta"), "1.3.9").is_none());
+    }
+}
+
+const REPO_URL: &str = "https://github.com/xeomeoww/SpyxFiles";
 const SITE_URL: &str = "https://rustyfiles.com";
 const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
 const REDDIT_URL: &str = "https://www.reddit.com/r/rustyfilesapp/";
-const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
-const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
+const ISSUES_URL: &str = "https://github.com/xeomeoww/SpyxFiles/issues/new";
+const RELEASES_URL: &str = "https://github.com/xeomeoww/SpyxFiles/releases";
 
 /// The About page's top: the logo beside the name (the brand wordmark, as on rustyfiles.com and the speed test card), drawn once per
 /// theme at twice its size so it stays sharp up to 200 % scaling.
@@ -6918,33 +6882,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     let ver = crate::installer::version_full();
     let version = format!("SpyxFiles · {} {ver}", t!("Sürüm:"));
     let pp = *p;
-    let s = cx.global::<Settings>().clone();
-    // the Store edition is updated by the Store: the switches for our own updates have nothing to switch there
-    let own_updates: Vec<AnyElement> = if rf_win::package::is_packaged() {
-        Vec::new()
-    } else {
-        vec![
-        card(
-            p,
-            L::Download,
-            t!("Güncellemeleri kendiliğinden indir"),
-            Some(t!("Arka planda denetlenir ve indirilir; bir sonraki açılışta uygulanır.")),
-            sw("auto-upd", p, s.auto_update, |s, v| s.auto_update = v),
-        ),
-        card(
-            p,
-            L::Sparkles,
-            t!("Beta sürümlerini de al"),
-            Some(if crate::installer::is_beta(env!("CARGO_PKG_VERSION")) && !s.beta_updates {
-                t!("Bu kopya bir beta sürümüdür: anahtar kapalıyken de sonraki betaları alır, kararlı sürüm çıkınca ona geçer.")
-            } else {
-                t!("Yayınlanmadan önce denenen sürümler: yenilikler erken gelir, hatalar da olabilir. Kapalıyken yalnızca kararlı sürümler indirilir.")
-            }),
-            sw("beta-upd", p, s.beta_updates, |s, v| s.beta_updates = v),
-        ),
-        ]
-    };
-    let mut v = vec![
+    vec![
         about_wordmark(p),
         card(
             p,
@@ -6953,13 +6891,14 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             Some(&version),
             button("copy-ver", p, t!("Kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("SpyxFiles {ver}")))),
         ),
-        update_card(p, &s),
-        section(p, "Original project · GitHub"),
+        update_card(p, cx),
+        section(p, "SpyxFiles on GitHub"),
         link_row(p, "gh-star", L::Star, t!("GitHub'da yıldız ver"), Some(t!("SpyxFiles işinize yarıyorsa başkalarının da bulmasına yardım eder.")), |_, _| open_url(REPO_URL)),
-        link_row(p, "coffee", L::Coffee, t!("Geliştiriciye bir kahve ısmarla"), Some("Support the original developer"), |_, _| open_url(crate::installer::DONATE)),
         link_row(p, "gh-issue", L::MessageSquare, t!("Hata bildir ya da öneride bulun"), None, |_, _| open_url(ISSUES_URL)),
         link_row(p, "gh-notes", L::ScrollText, t!("Sürüm notları"), None, |_, _| open_url(RELEASES_URL)),
-        section(p, t!("Topluluk")),
+        section(p, "Original project"),
+        link_row(p, "coffee", L::Coffee, t!("Geliştiriciye bir kahve ısmarla"), Some("Support the original developer"), |_, _| open_url(crate::installer::DONATE)),
+
         link_row(p, "site", L::Globe, t!("Web sitesi"), Some("Upstream project"), |_, _| open_url(SITE_URL)),
         link_row(p, "discord", L::Users, t!("Discord sunucusu"), Some(t!("Soru sor, fikir paylaş, yeni sürümlerden haberdar ol.")), |_, _| open_url(DISCORD_URL)),
         link_row(p, "reddit", L::MessageCircle, "Reddit", Some("Upstream community"), |_, _| open_url(REDDIT_URL)),
@@ -7010,10 +6949,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             },
             cx,
         ),
-    ];
-    // (after the update card: the wordmark, the version, the update card)
-    v.splice(3..3, own_updates);
-    v
+    ]
 }
 
 /// Shows or hides a section of the Home page (`Settings::home_hidden`).
