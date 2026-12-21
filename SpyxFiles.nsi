@@ -6,12 +6,12 @@ Unicode true
 !include "x64.nsh"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SpyxFiles"
 Name "SpyxFiles"
-OutFile "SpyxFiles-1.3.11-Setup.exe"
-VIProductVersion "1.3.11.0"
+OutFile "SpyxFiles-1.3.12-Setup.exe"
+VIProductVersion "1.3.12.0"
 VIAddVersionKey /LANG=1033 "ProductName" "SpyxFiles"
 VIAddVersionKey /LANG=1033 "FileDescription" "SpyxFiles Setup"
-VIAddVersionKey /LANG=1033 "ProductVersion" "1.3.11"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.3.11.0"
+VIAddVersionKey /LANG=1033 "ProductVersion" "1.3.12"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.3.12.0"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "MIT License. See LICENSE.txt for original credits."
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\SpyxFiles"
@@ -62,7 +62,7 @@ Function Options
     Pop $DockBox
     ${NSD_SetState} $DockBox $Dock
   ${EndIf}
-  ${NSD_CreateLabel} 0 118u 100% 24u "SpyxFiles 1.3.11  |  64-bit Windows"
+  ${NSD_CreateLabel} 0 118u 100% 24u "SpyxFiles 1.3.12  |  64-bit Windows"
   Pop $0
   nsDialogs::Show
 FunctionEnd
@@ -88,7 +88,7 @@ Section
     Abort "This folder already contains data. Choose a clean installation location."
   mine:
   IfFileExists "$INSTDIR\current\rustyfiles.exe" 0 current
-    MessageBox MB_OK "Please uninstall your previous SpyxFiles beta through Installed Apps before installing 1.3.11. Back up any settings you want to keep first." /SD IDOK
+    MessageBox MB_OK "Please uninstall your previous SpyxFiles beta through Installed Apps before installing 1.3.12. Back up any settings you want to keep first." /SD IDOK
     SetErrorLevel 5
     Abort
   current:
@@ -130,7 +130,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\SpyxFiles.lnk" "$INSTDIR\SpyxFiles.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "SpyxFiles"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.11"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.12"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\SpyxFiles.exe"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

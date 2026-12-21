@@ -1161,14 +1161,13 @@ pub(crate) fn page(p: &Palette, s: &Settings, size_slider: Option<AnyElement>, s
             if e.field == "dock_enabled" {
                 out.extend(held_off_card(p, s));
                 #[cfg(windows)]
-                out.push(shell(p).child(
-                    h_flex().px_4().py_3().gap_4().items_center()
-                        .child(v_flex().flex_1().min_w_0().gap_1()
-                            .child(div().text_sm().child("Game Mode"))
-                            .child(div().text_sm().text_color(p.text_secondary)
-                                .child("Use SpyxFiles Start in Marvel Rivals automatically. Set up once for this account or remove the sign-in helper.")))
-                        .child(button("dock-game-mode", p, "Manage Game Mode", |_, _| game_mode::configure()))
-                ).into_any_element());
+                out.push(shell(p).child(card_body(
+                    p,
+                    L::PanelBottom,
+                    "Game Mode".into(),
+                    Some("Manage Game Mode for Marvel Rivals. Use the Windows key to open SpyxFiles Start. Set up once or remove the sign-in helper.".into()),
+                    Some(button("dock-game-mode", p, "Manage Game Mode", |_, _| game_mode::configure())),
+                )).into_any_element());
             }
             // the weather from the PC's position belongs with the weather city: its card (`dock/weather_card.rs`, a switch and Windows' own
             // permission, which an entry cannot show) follows that row directly instead of standing at the end of the page
