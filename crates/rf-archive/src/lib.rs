@@ -922,12 +922,12 @@ pub fn needs_password(path: &Path) -> Result<bool> {
 pub fn check_password(path: &Path, opts: &Options) -> Result<()> {
     let kind = kind_of(path).with_context(|| crate::tr::tr("Desteklenmeyen arşiv türü: {path}").replace("{path}", &path.display().to_string()))?;
     match kind {
-        Kind::Zip if own_zip(path, opts).is_some() => {
-            own_zip(path, opts).unwrap().verify_password().map_err(own::map_err)
-        }
         Kind::Zip => {
+            if let Some(a) = own_zip(path, opts) {
+                return a.verify_password().map_err(own::map_err);
+            }
             let Some(pw) = opts.password.as_deref() else { return Err(PasswordError::Required.into()) };
-            let mut za = zip::ZipArchive::new(BufReader::new(open_source(path)?)).context(crate::tr::tr("Zip dosyası okunamadı"))?;
+            let mut za = zip::ZipArchive::new(BufReader::with_capacity(CHUNK, open_source(path)?)).context(crate::tr::tr("Zip dosyası okunamadı"))?;
             for i in 0..za.len() {
                 if !za.by_index_raw(i).context(crate::tr::tr("Zip girdisi okunamadı"))?.encrypted() {
                     continue;
@@ -946,7 +946,12 @@ pub fn check_password(path: &Path, opts: &Options) -> Result<()> {
             Ok(())
         }
         Kind::Rar => rar::check_password(path, opts),
-        Kind::SevenZ if own_archive(path, opts)?.is_some() => own_archive(path, opts)?.unwrap().verify_password().map_err(own::map_err),
+        Kind::SevenZ => {
+            if let Some(a) = own_archive(path, opts)? {
+                return a.verify_password().map_err(own::map_err);
+            }
+            list_with(path, opts).map(|_| ())
+        }
         _ => list_with(path, opts).map(|_| ()),
     }
 }
@@ -1096,7 +1101,6 @@ impl<'a> Extractor<'a> {
         }
         self.emit(display, true);
         let res = (|| -> Result<u64> {
-            let mut w = BufWriter::with_capacity(CHUNK, &mut file);
             let mut n = 0u64;
             loop {
                 self.check_cancel()?;
@@ -1110,7 +1114,7 @@ impl<'a> Extractor<'a> {
                 if k == 0 {
                     break;
                 }
-                w.write_all(&self.buf[..k]).with_context(|| crate::tr::tr("Yazılamadı: {path}").replace("{path}", &target.display().to_string()))?;
+                file.write_all(&self.buf[..k]).with_context(|| crate::tr::tr("Yazılamadı: {path}").replace("{path}", &target.display().to_string()))?;
                 n += k as u64;
                 self.done += k as u64;
                 if self.written_all.saturating_add(n) > self.max {
@@ -1118,8 +1122,6 @@ impl<'a> Extractor<'a> {
                 }
                 self.emit(display, false);
             }
-            w.flush()?;
-            drop(w);
             if let Some(t) = mtime {
                 let _ = file.set_modified(t);
             }

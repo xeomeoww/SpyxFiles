@@ -314,9 +314,14 @@ fn list(dir: &Path) -> Listing {
         if name == [b'.' as u16] || name == [b'.' as u16, b'.' as u16] {
             return;
         }
-        let s = String::from_utf16_lossy(name);
-        out.names.extend_from_slice(s.as_bytes());
-        out.lens.push(s.len().min(u16::MAX as usize) as u16);
+        let start = out.names.len();
+        let mut enc = [0u8; 4];
+        for r in char::decode_utf16(name.iter().copied()) {
+            let ch = r.unwrap_or(char::REPLACEMENT_CHARACTER);
+            out.names.extend_from_slice(ch.encode_utf8(&mut enc).as_bytes());
+        }
+        let byte_len = out.names.len() - start;
+        out.lens.push(byte_len.min(u16::MAX as usize) as u16);
         out.flags.push(flags_of(attrs, tag));
         out.ids.push(id);
     };
@@ -468,34 +473,37 @@ fn list_with_ids(dir: &Path, push: &mut impl FnMut(&[u16], u32, u32, u64)) -> Op
     };
     let w = crate::wide::long_path(dir);
     let h = unsafe { CreateFileW(windows::core::PCWSTR(w.as_ptr()), GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None) }.ok()?;
-    // u64 elements: the records hold 8-byte fields
-    let mut buf = vec![0u64; 8 * 1024];
-    let bytes = buf.len() * 8;
-    let mut first = true;
-    let ok;
-    loop {
-        let class = if first { FileIdExtdDirectoryRestartInfo } else { FileIdExtdDirectoryInfo };
-        if unsafe { GetFileInformationByHandleEx(h, class, buf.as_mut_ptr() as *mut _, bytes as u32) }.is_err() {
-            // ERROR_NO_MORE_FILES ends a listing; anything on the first call means "not here"
-            ok = !first;
-            break;
-        }
-        first = false;
-        let base = buf.as_ptr() as *const u8;
-        let mut off = 0usize;
-        loop {
-            let info = unsafe { &*(base.add(off) as *const FILE_ID_EXTD_DIR_INFO) };
-            let name = unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), info.FileNameLength as usize / 2) };
-            // on NTFS the file id is the file record number in the first 8 bytes, what the
-            // change journal names; the last 8 are the sequence, which the journal leaves out
-            let id = u64::from_le_bytes(info.FileId.Identifier[0..8].try_into().unwrap());
-            push(name, info.FileAttributes, info.ReparsePointTag, id);
-            if info.NextEntryOffset == 0 {
-                break;
-            }
-            off += info.NextEntryOffset as usize;
-        }
+    // u64 elements: the records hold 8-byte fields. Reuse one 64 KB buffer per worker thread.
+    thread_local! {
+        static DIR_BUF: std::cell::RefCell<Vec<u64>> = std::cell::RefCell::new(vec![0u64; 8 * 1024]);
     }
+    let ok = DIR_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        let bytes = buf.len() * 8;
+        let mut first = true;
+        loop {
+            let class = if first { FileIdExtdDirectoryRestartInfo } else { FileIdExtdDirectoryInfo };
+            if unsafe { GetFileInformationByHandleEx(h, class, buf.as_mut_ptr() as *mut _, bytes as u32) }.is_err() {
+                // ERROR_NO_MORE_FILES ends a listing; anything on the first call means "not here"
+                break !first;
+            }
+            first = false;
+            let base = buf.as_ptr() as *const u8;
+            let mut off = 0usize;
+            loop {
+                let info = unsafe { &*(base.add(off) as *const FILE_ID_EXTD_DIR_INFO) };
+                let name = unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), info.FileNameLength as usize / 2) };
+                // on NTFS the file id is the file record number in the first 8 bytes, what the
+                // change journal names; the last 8 are the sequence, which the journal leaves out
+                let id = u64::from_le_bytes(info.FileId.Identifier[0..8].try_into().unwrap());
+                push(name, info.FileAttributes, info.ReparsePointTag, id);
+                if info.NextEntryOffset == 0 {
+                    break;
+                }
+                off += info.NextEntryOffset as usize;
+            }
+        }
+    });
     unsafe {
         let _ = CloseHandle(h);
     }
@@ -896,6 +904,9 @@ impl Index {
                         if hit && self.valid(i as u32, include_hidden, under) {
                             hits.push(i as u32);
                             if hits.len() >= max {
+                                if t == 0 {
+                                    stop.store(true, Ordering::Relaxed);
+                                }
                                 break;
                             }
                         }
@@ -1444,10 +1455,12 @@ impl Index {
         let mut pool = vec![0u8; pl];
         f.read_exact(&mut pool)?;
         // every name inside the pool and on a character boundary, every id and parent valid
-        if off[0] != 0 || off[k] as usize != pl || off.windows(2).any(|w| w[0] > w[1]) || std::str::from_utf8(&pool).is_err() {
+        if off[0] != 0 || off[k] as usize != pl || off.windows(2).any(|w| w[0] > w[1]) {
             return Err(bad());
         }
-        let text = std::str::from_utf8(&pool).unwrap_or("");
+        let Ok(text) = std::str::from_utf8(&pool) else {
+            return Err(bad());
+        };
         if off.iter().any(|&o| !text.is_char_boundary(o as usize)) {
             return Err(bad());
         }
@@ -2150,15 +2163,38 @@ impl Index {
                 }
             }
         }
-        let depth = |mut i: u32| {
-            let mut d = 0;
-            while i != 0 && i != NONE {
-                d += 1;
-                i = self.parent[i as usize];
+        let mut depths = vec![u32::MAX; len];
+        if len > 0 {
+            depths[0] = 0;
+        }
+        let mut v: Vec<(u32, usize)> = Vec::new();
+        for i in 1..len {
+            if self.flags[i] & DIR == 0 {
+                continue;
             }
-            d
-        };
-        let mut v: Vec<(u32, usize)> = (1..len as u32).filter(|&i| self.flags[i as usize] & DIR != 0 && depth(i) <= depth_limit).map(|i| (i, count[i as usize])).collect();
+            let d = {
+                let mut cur = i;
+                let mut steps = 0usize;
+                while cur != 0 && cur != NONE as usize {
+                    let cached = depths[cur];
+                    if cached != u32::MAX {
+                        steps += cached as usize;
+                        break;
+                    }
+                    steps += 1;
+                    let p = self.parent[cur];
+                    if p == NONE {
+                        break;
+                    }
+                    cur = p as usize;
+                }
+                depths[i] = steps as u32;
+                steps
+            };
+            if d <= depth_limit {
+                v.push((i as u32, count[i]));
+            }
+        }
         v.sort_unstable_by(|a, b| b.1.cmp(&a.1));
         v.into_iter().take(n).map(|(i, c)| (self.path(i), c)).collect()
     }

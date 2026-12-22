@@ -5982,7 +5982,7 @@ impl FolderView {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (self.entries_gen, rows, ext, f32::from(font_px).to_bits(), chrome.to_bits(), &self.visible).hash(&mut h);
-            self.renamed.as_ref().map(|(a, b)| (a.to_string(), b.to_string())).hash(&mut h);
+            self.renamed.as_ref().map(|(a, b)| (&**a, &**b)).hash(&mut h);
             h.finish()
         };
         if let Some((k, w)) = &self.list_widths
@@ -6028,7 +6028,7 @@ impl FolderView {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (self.entries_gen, ext, f32::from(font_px).to_bits(), chrome.to_bits(), &self.visible).hash(&mut h);
-            self.renamed.as_ref().map(|(a, b)| (a.to_string(), b.to_string())).hash(&mut h);
+            self.renamed.as_ref().map(|(a, b)| (&**a, &**b)).hash(&mut h);
             h.finish()
         };
         if let Some((k, w)) = self.list_fit

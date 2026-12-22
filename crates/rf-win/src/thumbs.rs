@@ -249,7 +249,7 @@ pub fn get_image(path: &Path, size: u32, kind: Kind) -> anyhow::Result<Bgra> {
     // one slot every plain folder shares, and a NAS's `#recycle` with the Recycle Bin in its desktop.ini gave all of them that icon
     // (issue 917).
     if matches!(kind, Kind::Icon | Kind::Thumbnail)
-        && std::fs::metadata(path).is_ok_and(|m| folder_has_own_icon(std::os::windows::fs::MetadataExt::file_attributes(&m)))
+        && std::fs::metadata(path).is_ok_and(|m| m.is_dir() && folder_has_own_icon(std::os::windows::fs::MetadataExt::file_attributes(&m)))
         && let Some((file, index)) = crate::folder_custom::folder_icon(path)
     {
         let file = std::path::PathBuf::from(crate::folder_custom::expand_env(&file));

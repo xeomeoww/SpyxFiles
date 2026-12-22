@@ -450,18 +450,26 @@ unsafe fn measure(hwnd: isize, dwm: &mut BTreeMap<isize, DwmFacts>, now: Instant
 
 /// The monitors other than `main` that `r` (screen px) lies on, two at most.
 unsafe fn monitors_also(r: RECT, main: isize) -> [isize; 2] {
+    struct Ctx {
+        main: isize,
+        out: [isize; 2],
+        len: usize,
+    }
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: windows::Win32::Foundation::LPARAM) -> BOOL {
-        let v = &mut *(data.0 as *mut Vec<isize>);
-        v.push(m.0 as isize);
+        let ctx = &mut *(data.0 as *mut Ctx);
+        let h = m.0 as isize;
+        if h != ctx.main && ctx.len < ctx.out.len() {
+            ctx.out[ctx.len] = h;
+            ctx.len += 1;
+            if ctx.len == ctx.out.len() {
+                return BOOL(0);
+            }
+        }
         BOOL(1)
     }
-    let mut found: Vec<isize> = Vec::new();
-    let _ = EnumDisplayMonitors(None, Some(&r), Some(each), windows::Win32::Foundation::LPARAM(&mut found as *mut Vec<isize> as isize));
-    let mut out = [0isize; 2];
-    for (slot, m) in out.iter_mut().zip(found.into_iter().filter(|&m| m != main)) {
-        *slot = m;
-    }
-    out
+    let mut ctx = Ctx { main, out: [0isize; 2], len: 0 };
+    let _ = EnumDisplayMonitors(None, Some(&r), Some(each), windows::Win32::Foundation::LPARAM(&mut ctx as *mut Ctx as isize));
+    ctx.out
 }
 
 /// What was last put on the screen for a window. A draw that would produce the same is not made.
@@ -1709,7 +1717,15 @@ impl Engine {
     /// longer seen is kept for `SESSION_GRACE` (and not used), then closed, and opened again when a glass needs it. The first one made
     /// also decides the backend.
     fn sync_monitors(&mut self) {
-        let want: BTreeSet<isize> = self.wins.values().filter(|w| w.active()).filter_map(|w| w.geo).flat_map(|g| g.monitors().collect::<Vec<_>>()).collect();
+        let want: BTreeSet<isize> = self.wins.values().filter(|w| w.active()).filter_map(|w| w.geo).flat_map(|g| {
+            let mut arr = [0isize; 3];
+            let mut n = 0;
+            for m in g.monitors() {
+                arr[n] = m;
+                n += 1;
+            }
+            arr.into_iter().take(n)
+        }).collect();
         let open: Vec<isize> = self.mons.keys().copied().collect();
         let change = self.parked.update(&open, &want, Instant::now(), SESSION_GRACE);
         for k in change.resumed {
@@ -1937,7 +1953,15 @@ impl Engine {
             self.excl.settle(now, wgc::is_window);
         }
         // only monitors with a glass that is seen are looked at; the others hold their session for a while (`parked`)
-        let in_use: BTreeSet<isize> = self.wins.values().filter(|w| w.active()).filter_map(|w| w.geo).flat_map(|g| g.monitors().collect::<Vec<_>>()).collect();
+        let in_use: BTreeSet<isize> = self.wins.values().filter(|w| w.active()).filter_map(|w| w.geo).flat_map(|g| {
+            let mut arr = [0isize; 3];
+            let mut n = 0;
+            for m in g.monitors() {
+                arr[n] = m;
+                n += 1;
+            }
+            arr.into_iter().take(n)
+        }).collect();
         let mut budget = self.frame_wait_ms(); // the first monitor that is waited on waits, the others only look
         // A frame on another monitor ends that wait too, or a long quiet wait (`quiet_wait_ms`) would delay the notice of it by as much.
         // With one monitor this is an empty list and costs nothing.

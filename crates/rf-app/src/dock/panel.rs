@@ -718,11 +718,13 @@ fn open_panel(id: PanelId, cx: &mut App) {
         .is_some_and(|at| at.elapsed() < Duration::from_secs(1));
     let watcher = cx.spawn(async move |cx| {
         let mut attempts = 0;
+        let mut last_attempt = None::<Instant>;
         let shown = Instant::now();
         loop {
             cx.background_executor().timer(WATCH_EVERY).await;
-            if key_open && attempts < 2 && (attempts == 0 || shown.elapsed() >= Duration::from_millis(250))
-                && shown.elapsed() < Duration::from_millis(800)
+            if key_open && attempts < 6
+                && last_attempt.is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
+                && shown.elapsed() < Duration::from_millis(1200)
                 && !geo::any_button_down()
             {
                 let front = rf_win::window::foreground();
@@ -732,11 +734,12 @@ fn open_panel(id: PanelId, cx: &mut App) {
                 {
                     // Let native Start dismiss itself on focus loss. Never send Escape to the game.
                     attempts += 1;
+                    last_attempt = Some(Instant::now());
                     if rf_win::window::activate_start_panel(hwnd, front) {
                         cx.update(|cx| focus_start_field(cx));
                         log::info!("start: Dock panel acquired foreground");
-                    } else if attempts == 2 {
-                        log::warn!("start: foreground switch still unconfirmed after two attempts");
+                    } else if attempts == 6 {
+                        log::warn!("start: foreground switch still unconfirmed after six attempts");
                     }
                 }
             }

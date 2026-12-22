@@ -490,7 +490,9 @@ pub fn rivals_or_start(hwnd: isize) -> (bool, bool) {
 /// remains foreground. Never send Alt, Esc or other input to the game.
 pub fn activate_start_panel(panel: isize, shell: isize) -> bool {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible, SwitchToThisWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, SwitchToThisWindow,
+    };
     let target = HWND(panel as *mut _);
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(target, Some(&mut pid)); }
@@ -499,6 +501,12 @@ pub fn activate_start_panel(panel: isize, shell: isize) -> bool {
         return false;
     }
     unsafe { SwitchToThisWindow(target, true); }
+    if !is_foreground(panel) && foreground() == shell {
+        unsafe {
+            let _ = BringWindowToTop(target);
+            let _ = SetForegroundWindow(target);
+        }
+    }
     is_foreground(panel)
 }
 

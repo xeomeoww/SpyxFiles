@@ -881,10 +881,20 @@ pub fn lands_inside(dest_dir: &Path, src: &Path) -> bool {
 
 /// The refusal for a copy or move of folders into themselves, before the first byte of either engine.
 pub fn refuse_into_own_folder(sources: &[PathBuf], dest_dir: &Path) -> anyhow::Result<()> {
+    let mut resolved_dest: Option<PathBuf> = None;
     for s in sources {
-        let is_dir = std::fs::symlink_metadata(s).map(|m| m.is_dir()).unwrap_or(false);
-        if is_dir && lands_inside(dest_dir, s) {
+        let Ok(m) = std::fs::symlink_metadata(s) else { continue };
+        if !m.is_dir() {
+            continue;
+        }
+        if name_inside(dest_dir, s) {
             return Err(IntoOwnFolder { folder: s.clone() }.into());
+        }
+        if !crate::fastcopy::is_reparse(&m) {
+            let dest_real = resolved_dest.get_or_insert_with(|| resolved(dest_dir));
+            if name_inside(dest_real, &resolved(s)) {
+                return Err(IntoOwnFolder { folder: s.clone() }.into());
+            }
         }
     }
     Ok(())

@@ -1416,17 +1416,29 @@ fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
             unsafe { std::alloc::dealloc(self.0, self.1) }
         }
     }
+    // unbuffered reads need a sector-aligned buffer; reuse one pair per worker thread
+    thread_local! {
+        static BUFS: std::cell::RefCell<Option<(Aligned, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+    }
     let mut fa = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_SEQUENTIAL_SCAN).open(a)?;
     let mut fb = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_NO_BUFFERING).open(b)?;
-    // unbuffered reads need a sector-aligned buffer
-    let layout = std::alloc::Layout::from_size_align(CHUNK, 4096).expect("layout");
-    let buf = Aligned(unsafe { std::alloc::alloc(layout) }, layout);
-    if buf.0.is_null() {
-        return Ok(false);
-    }
-    let bb = unsafe { std::slice::from_raw_parts_mut(buf.0, CHUNK) };
-    let mut ba = vec![0u8; CHUNK];
-    same_readers(&mut fa, &mut fb, &mut ba, bb)
+    BUFS.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let (buf, ba) = match slot.as_mut() {
+            Some(pair) => pair,
+            None => {
+                let layout = std::alloc::Layout::from_size_align(CHUNK, 4096).expect("layout");
+                let ptr = unsafe { std::alloc::alloc(layout) };
+                if ptr.is_null() {
+                    return Ok(false);
+                }
+                *slot = Some((Aligned(ptr, layout), vec![0u8; CHUNK]));
+                slot.as_mut().unwrap()
+            }
+        };
+        let bb = unsafe { std::slice::from_raw_parts_mut(buf.0, CHUNK) };
+        same_readers(&mut fa, &mut fb, ba, bb)
+    })
 }
 
 /// `inner` is `outer` or inside it, comparing like Windows does (case-insensitive, either

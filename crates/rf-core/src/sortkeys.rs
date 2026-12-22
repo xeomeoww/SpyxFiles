@@ -83,12 +83,25 @@ pub fn path_cmp(a: &str, b: &str) -> Ordering {
 /// DISTINCT folders, not of the items.
 pub fn rank_paths<'a>(folders: impl IntoIterator<Item = &'a str>) -> Vec<u32> {
     // Windows paths ignore case, so spellings that differ only in case are ONE folder: they are
-    // compared by `folder_key`. (With path_cmp's byte tie-break alone, another folder could sort
-    // between two spellings and split the hits of one folder into two runs.)
-    let keys: Vec<String> = folders.into_iter().map(folder_key).collect();
+    // compared by `folder_key`. Deduplicate raw `&str` first so `folder_key` runs once per
+    // distinct raw spelling instead of once per hit.
+    let mut raw_id: HashMap<&'a str, u32> = HashMap::new();
+    let mut raw_keys: Vec<String> = Vec::new();
+    let mut item_raw: Vec<u32> = Vec::new();
+    for f in folders {
+        let id = if let Some(&id) = raw_id.get(f) {
+            id
+        } else {
+            let id = raw_keys.len() as u32;
+            raw_id.insert(f, id);
+            raw_keys.push(folder_key(f));
+            id
+        };
+        item_raw.push(id);
+    }
     let mut distinct: Vec<&str> = {
-        let mut seen: HashMap<&str, ()> = HashMap::new();
-        keys.iter().map(|k| k.as_str()).filter(|k| seen.insert(*k, ()).is_none()).collect()
+        let mut seen: HashMap<&str, ()> = HashMap::with_capacity(raw_keys.len());
+        raw_keys.iter().map(|k| k.as_str()).filter(|k| seen.insert(*k, ()).is_none()).collect()
     };
     distinct.sort_by(|x, y| path_cmp(x, y));
     // (two keys that still compare equal, such as "01" and "1", share a rank)
@@ -100,7 +113,8 @@ pub fn rank_paths<'a>(folders: impl IntoIterator<Item = &'a str>) -> Vec<u32> {
         }
         rank_of.insert(*f, next);
     }
-    keys.iter().map(|k| rank_of[k.as_str()]).collect()
+    let raw_ranks: Vec<u32> = raw_keys.iter().map(|k| rank_of[k.as_str()]).collect();
+    item_raw.into_iter().map(|id| raw_ranks[id as usize]).collect()
 }
 
 /// The folder as Windows sees it: components lower-cased and joined with one separator, so that
@@ -111,17 +125,23 @@ fn folder_key(f: &str) -> String {
         if !out.is_empty() {
             out.push('\\');
         }
-        out.push_str(&c.to_lowercase());
+        if c.is_ascii() {
+            let start = out.len();
+            out.push_str(c);
+            out[start..].make_ascii_lowercase();
+        } else {
+            out.extend(c.chars().flat_map(char::to_lowercase));
+        }
     }
     out
 }
 
 /// The sorted order of a ranked key (Tag, Path) after a few entries changed, without sorting again:
-/// the old order with the entries that are gone taken out and the changed or new ones put in by
-/// binary search (the watcher case). `fresh` is the new entry list, its first `kept` entries are
-/// the old ones that stayed (`remap[old index]` = their new index, `u32::MAX` = gone) and the rest
-/// are new or changed ones, whose rank `rank_of_new` gives (a changed file keeps the rank it had).
-/// `old_ranks` has one rank per old entry. Costs O(n + k log n) for k changes.
+/// the old order with the entries that are gone taken out and the changed or new ones merged in
+/// (the watcher case). `fresh` is the new entry list, its first `kept` entries are the old ones
+/// that stayed (`remap[old index]` = their new index, `u32::MAX` = gone) and the rest are new or
+/// changed ones, whose rank `rank_of_new` gives (a changed file keeps the rank it had).
+/// `old_ranks` has one rank per old entry. Costs O(n + k log k) for k changes.
 pub fn patch_ranked(
     spec: &crate::sort::SortSpec,
     fresh: &[Entry],
@@ -140,12 +160,34 @@ pub fn patch_ranked(
     for j in kept..fresh.len() {
         ranks[j] = rank_of_new(&fresh[j]);
     }
-    let mut v: Vec<u32> = sorted_old.iter().filter_map(|&i| remap.get(i as usize).copied().filter(|&j| j != u32::MAX)).collect();
-    for j in kept..fresh.len() {
-        let pos = v.partition_point(|&x| spec.compare_ranked(&fresh[x as usize], ranks[x as usize], &fresh[j], ranks[j]) == Ordering::Less);
-        v.insert(pos, j as u32);
+    let existing: Vec<u32> = sorted_old.iter().filter_map(|&i| remap.get(i as usize).copied().filter(|&j| j != u32::MAX)).collect();
+    if kept >= fresh.len() {
+        return existing;
     }
-    v
+    let mut added: Vec<u32> = (kept as u32..fresh.len() as u32).collect();
+    if added.len() == 1 {
+        let j = added[0];
+        let mut v = existing;
+        let pos = v.partition_point(|&x| spec.compare_ranked(&fresh[x as usize], ranks[x as usize], &fresh[j as usize], ranks[j as usize]) == Ordering::Less);
+        v.insert(pos, j);
+        return v;
+    }
+    added.sort_unstable_by(|&a, &b| spec.compare_ranked(&fresh[a as usize], ranks[a as usize], &fresh[b as usize], ranks[b as usize]));
+    let mut out = Vec::with_capacity(existing.len() + added.len());
+    let (mut i, mut j) = (0, 0);
+    while i < existing.len() && j < added.len() {
+        let (x, y) = (existing[i], added[j]);
+        if spec.compare_ranked(&fresh[x as usize], ranks[x as usize], &fresh[y as usize], ranks[y as usize]) != Ordering::Greater {
+            out.push(x);
+            i += 1;
+        } else {
+            out.push(y);
+            j += 1;
+        }
+    }
+    out.extend_from_slice(&existing[i..]);
+    out.extend_from_slice(&added[j..]);
+    out
 }
 
 impl SortKey {

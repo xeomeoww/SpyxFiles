@@ -392,7 +392,21 @@ pub fn typeahead_row(names: &[impl AsRef<str>], typed: &str, from: usize) -> Opt
         return None;
     }
     let start = from % n;
-    (0..n).map(|k| (start + k) % n).find(|&i| fold_case(names[i].as_ref()).starts_with(&needle))
+    let needle_bytes = needle.as_bytes();
+    let ascii_needle = needle.is_ascii();
+    let mut scratch = String::new();
+    (0..n).map(|k| (start + k) % n).find(|&i| {
+        let s = names[i].as_ref();
+        if ascii_needle && s.is_ascii() {
+            s.as_bytes()
+                .get(..needle_bytes.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(needle_bytes))
+        } else {
+            scratch.clear();
+            fold_case_into(s, &mut scratch);
+            scratch.starts_with(&needle)
+        }
+    })
 }
 
 /// The regular expression of a filter text written as `re:<pattern>` (the prefix in any case),

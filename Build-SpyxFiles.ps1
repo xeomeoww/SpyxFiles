@@ -4,8 +4,6 @@ Push-Location $PSScriptRoot
 
 try {
     $env:CARGO_TARGET_DIR = [IO.Path]::GetFullPath($TargetDir)
-    $env:CARGO_PROFILE_RELEASE_LTO = "off"
-    $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16"
     $bin = "$env:CARGO_TARGET_DIR\release"
     if (!$ReuseHelper) {
         cargo build --locked --release -p rf-win --bin spyx-game-tap

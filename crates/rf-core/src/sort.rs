@@ -328,9 +328,35 @@ pub fn natural_cmp_with(collate: fn(char, char) -> Ordering, a: &str, b: &str) -
     natural_cmp_inner(Some(collate), a, b)
 }
 
+const fn ascii_rank_table(tr: bool) -> [u32; 128] {
+    const LETTERS: u32 = 0x1000;
+    const DIGITS: u32 = 0x100;
+    let mut table = [0u32; 128];
+    let mut b = 0usize;
+    while b < 128 {
+        table[b] = if b == b'I' as usize && tr {
+            LETTERS + (b'i' as u32 - b'a' as u32) * 4 - 2
+        } else if b >= b'A' as usize && b <= b'Z' as usize {
+            LETTERS + (b as u32 + 32 - b'a' as u32) * 4
+        } else if b >= b'a' as usize && b <= b'z' as usize {
+            LETTERS + (b as u32 - b'a' as u32) * 4
+        } else if b >= b'0' as usize && b <= b'9' as usize {
+            DIGITS + b as u32
+        } else {
+            b as u32
+        };
+        b += 1;
+    }
+    table
+}
+
+const ASCII_RANK: [u32; 128] = ascii_rank_table(false);
+const ASCII_RANK_TR: [u32; 128] = ascii_rank_table(true);
+
 fn natural_cmp_inner(collate: Option<fn(char, char) -> Ordering>, a: &str, b: &str) -> Ordering {
+    let tr = turkish();
     if a.is_ascii() && b.is_ascii() {
-        return natural_ascii(a.as_bytes(), b.as_bytes()).then_with(|| a.cmp(b));
+        return natural_ascii(a.as_bytes(), b.as_bytes(), tr).then_with(|| a.cmp(b));
     }
     let mut ai = a.char_indices().peekable();
     let mut bi = b.char_indices().peekable();
@@ -354,7 +380,7 @@ fn natural_cmp_inner(collate: Option<fn(char, char) -> Ordering>, a: &str, b: &s
                         bi.next();
                     }
                 } else {
-                    let (la, lb) = (rank(ca), rank(cb));
+                    let (la, lb) = (rank_with(ca, tr), rank_with(cb, tr));
                     if la != lb {
                         // One source of order for this pair: the weights decide every character
                         // they can place, and the collation only those they cannot, among
@@ -397,7 +423,8 @@ fn cmp_digits(x: &[u8], y: &[u8]) -> Ordering {
     tx.len().cmp(&ty.len()).then_with(|| tx.cmp(ty)).then_with(|| x.len().cmp(&y.len()))
 }
 
-fn natural_ascii(a: &[u8], b: &[u8]) -> Ordering {
+fn natural_ascii(a: &[u8], b: &[u8], tr: bool) -> Ordering {
+    let table = if tr { &ASCII_RANK_TR } else { &ASCII_RANK };
     let (mut i, mut j) = (0, 0);
     while i < a.len() && j < b.len() {
         let (ca, cb) = (a[i], b[j]);
@@ -410,7 +437,7 @@ fn natural_ascii(a: &[u8], b: &[u8]) -> Ordering {
             i = ea;
             j = eb;
         } else {
-            let (la, lb) = (rank(ca as char), rank(cb as char));
+            let (la, lb) = (table[ca as usize], table[cb as usize]);
             if la != lb {
                 return la.cmp(&lb);
             }
@@ -576,12 +603,12 @@ fn title_with(s: &str, turkish: bool) -> String {
 ///   ([`set_char_collator`]), in the collation's order among themselves. These are the characters
 ///   whose place in the alphabet a code point cannot name (Han, kana, accented Latin).
 #[inline]
-fn rank(c: char) -> u32 {
+fn rank_with(c: char, tr: bool) -> u32 {
     const LETTERS: u32 = 0x1000;
     const DIGITS: u32 = 0x100;
     let r = |b: char| LETTERS + (b as u32 - 'a' as u32) * 4;
     let c = match c {
-        'I' if TURKISH.load(AtomicOrdering::Relaxed) => 'ı',
+        'I' if tr => 'ı',
         'İ' => 'i',
         _ => c,
     };
@@ -599,6 +626,7 @@ fn rank(c: char) -> u32 {
         _ => OTHER + l as u32,
     }
 }
+
 
 #[cfg(test)]
 mod tests {
