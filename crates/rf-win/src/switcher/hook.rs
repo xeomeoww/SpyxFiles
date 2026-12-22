@@ -278,6 +278,17 @@ pub(crate) fn is_tracked_late(vk: u32, flags: u32) -> bool {
     !own_mask && matches!(vk, VK_LMENU | VK_RMENU | VK_MENU | 0x5B | 0x5C)
 }
 
+/// Our tagged mask pair and replacement Win-up: both `hook_proc` and `canary_proc` skip them so
+/// the canary count and own hook count stay in sync (otherwise tapping Win triggers a false
+/// hook reinstall in `service.rs`).
+#[inline]
+fn is_own_mask_event(vk: u32, flags: u32, extra: usize) -> bool {
+    flags & LLKHF_INJECTED != 0
+        && extra == crate::winkey::mask::MASK_TAG
+        && (vk == u32::from(crate::winkey::MASK_VK)
+            || (matches!(vk, 0x5B | 0x5C) && flags & 0x80 != 0))
+}
+
 unsafe extern "system" fn hook_proc(code: i32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
     use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, KBDLLHOOKSTRUCT, WM_KEYDOWN, WM_SYSKEYDOWN};
@@ -286,10 +297,7 @@ unsafe extern "system" fn hook_proc(code: i32, wp: windows::Win32::Foundation::W
         let info = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
         // Our tagged mask and replacement Win-up must reach Windows, but must
         // not change the remote-key state or produce a second panel toggle.
-        if info.flags.0 & LLKHF_INJECTED != 0 && info.dwExtraInfo == crate::winkey::mask::MASK_TAG
-            && (info.vkCode == u32::from(crate::winkey::MASK_VK)
-                || (matches!(info.vkCode, 0x5B | 0x5C) && info.flags.0 & 0x80 != 0))
-        {
+        if is_own_mask_event(info.vkCode, info.flags.0, info.dwExtraInfo) {
             return unsafe { CallNextHookEx(None, code, wp, lp) };
         }
         let down = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
@@ -453,13 +461,17 @@ thread_local! {
 }
 
 unsafe extern "system" fn canary_proc(code: i32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::CallNextHookEx;
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, KBDLLHOOKSTRUCT};
     if code >= 0 {
-        CANARY_EVENTS.with(|e| {
-            if let Some(e) = e.borrow().as_ref() {
-                e.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-        });
+        // SAFETY: for a WH_KEYBOARD_LL hook with code >= 0, lparam points to a KBDLLHOOKSTRUCT.
+        let info = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
+        if !is_own_mask_event(info.vkCode, info.flags.0, info.dwExtraInfo) {
+            CANARY_EVENTS.with(|e| {
+                if let Some(e) = e.borrow().as_ref() {
+                    e.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        }
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }

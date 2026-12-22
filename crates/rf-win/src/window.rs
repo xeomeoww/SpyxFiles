@@ -489,11 +489,15 @@ pub fn rivals_or_start(hwnd: isize) -> (bool, bool) {
 /// Switch only to our own visible panel while the same Windows shell host
 /// remains foreground. Never send Alt, Esc or other input to the game.
 pub fn activate_start_panel(panel: isize, shell: isize) -> bool {
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, SwitchToThisWindow,
+        BringWindowToTop, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+        SetForegroundWindow, SwitchToThisWindow, WM_KEYDOWN, WM_KEYUP,
     };
+    const VK_ESCAPE: usize = 0x1B;
     let target = HWND(panel as *mut _);
+    let shell_hwnd = HWND(shell as *mut _);
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(target, Some(&mut pid)); }
     if pid != std::process::id() || !unsafe { IsWindowVisible(target).as_bool() }
@@ -504,6 +508,28 @@ pub fn activate_start_panel(panel: isize, shell: isize) -> bool {
     if !is_foreground(panel) && foreground() == shell {
         unsafe {
             let _ = BringWindowToTop(target);
+            let _ = SetForegroundWindow(target);
+        }
+    }
+    if !is_foreground(panel) && foreground() == shell && is_native_start(shell) {
+        let our_tid = unsafe { GetCurrentThreadId() };
+        let shell_tid = unsafe { GetWindowThreadProcessId(shell_hwnd, None) };
+        if shell_tid != 0 && shell_tid != our_tid {
+            let attached = unsafe { AttachThreadInput(our_tid, shell_tid, true) }.as_bool();
+            unsafe {
+                let _ = BringWindowToTop(target);
+                let _ = SetForegroundWindow(target);
+            }
+            if attached {
+                unsafe { let _ = AttachThreadInput(our_tid, shell_tid, false); }
+            }
+        }
+    }
+    if !is_foreground(panel) && foreground() == shell && is_native_start(shell) {
+        // Targeted directly to the verified StartMenuExperienceHost/SearchHost HWND — never SendInput.
+        unsafe {
+            let _ = PostMessageW(Some(shell_hwnd), WM_KEYDOWN, WPARAM(VK_ESCAPE), LPARAM(0));
+            let _ = PostMessageW(Some(shell_hwnd), WM_KEYUP, WPARAM(VK_ESCAPE), LPARAM(0xC000_0001));
             let _ = SetForegroundWindow(target);
         }
     }
