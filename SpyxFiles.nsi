@@ -6,12 +6,12 @@ Unicode true
 !include "x64.nsh"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SpyxFiles"
 Name "SpyxFiles"
-OutFile "SpyxFiles-1.3.16-Setup.exe"
-VIProductVersion "1.3.16.0"
+OutFile "SpyxFiles-1.3.17-Setup.exe"
+VIProductVersion "1.3.17.0"
 VIAddVersionKey /LANG=1033 "ProductName" "SpyxFiles"
 VIAddVersionKey /LANG=1033 "FileDescription" "SpyxFiles Setup"
-VIAddVersionKey /LANG=1033 "ProductVersion" "1.3.16"
-VIAddVersionKey /LANG=1033 "FileVersion" "1.3.16.0"
+VIAddVersionKey /LANG=1033 "ProductVersion" "1.3.17"
+VIAddVersionKey /LANG=1033 "FileVersion" "1.3.17.0"
 VIAddVersionKey /LANG=1033 "LegalCopyright" "MIT License. See LICENSE.txt for original credits."
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\SpyxFiles"
@@ -62,7 +62,7 @@ Function Options
     Pop $DockBox
     ${NSD_SetState} $DockBox $Dock
   ${EndIf}
-  ${NSD_CreateLabel} 0 118u 100% 24u "SpyxFiles 1.3.16  |  64-bit Windows"
+  ${NSD_CreateLabel} 0 118u 100% 24u "SpyxFiles 1.3.17  |  64-bit Windows"
   Pop $0
   nsDialogs::Show
 FunctionEnd
@@ -88,7 +88,7 @@ Section
     Abort "This folder already contains data. Choose a clean installation location."
   mine:
   IfFileExists "$INSTDIR\current\rustyfiles.exe" 0 current
-    MessageBox MB_OK "Please uninstall your previous SpyxFiles beta through Installed Apps before installing 1.3.16. Back up any settings you want to keep first." /SD IDOK
+    MessageBox MB_OK "Please uninstall your previous SpyxFiles beta through Installed Apps before installing 1.3.17. Back up any settings you want to keep first." /SD IDOK
     SetErrorLevel 5
     Abort
   current:
@@ -130,12 +130,14 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\SpyxFiles.lnk" "$INSTDIR\SpyxFiles.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "SpyxFiles"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.16"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.17"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\SpyxFiles.exe"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
+  IfSilent 0 +2
+    Exec '"$INSTDIR\SpyxFiles.exe"'
 SectionEnd
 Section "Uninstall"
   SetOutPath "$TEMP"

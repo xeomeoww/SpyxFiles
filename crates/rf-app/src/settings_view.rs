@@ -6737,17 +6737,21 @@ const LATEST_RELEASE_URL: &str = "https://github.com/xeomeoww/SpyxFiles/releases
 const RELEASE_API: &str = "https://api.github.com/repos/xeomeoww/SpyxFiles/releases/latest";
 pub(crate) const STORE_PAGE: &str = "ms-windows-store://pdp/?ProductId=9N240DPGLG00";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum ReleaseCheck {
     #[default]
     Idle,
     Checking,
     Current,
-    Available(String),
-    Failed,
+    Available { version: String, download_url: String, sha256_url: Option<String> },
+    Downloading { version: String, pct: u8 },
+    Installing(String),
+    Failed(String),
 }
 
 impl Global for ReleaseCheck {}
+
+const ALLOWED_DOWNLOAD_PREFIX: &str = "https://github.com/xeomeoww/SpyxFiles/releases/download/";
 
 fn stable_version(tag: &str) -> Option<[u32; 3]> {
     let mut parts = tag.strip_prefix('v').unwrap_or(tag).split('.');
@@ -6758,15 +6762,128 @@ fn stable_version(tag: &str) -> Option<[u32; 3]> {
 fn newer_release(body: &str, current: &str) -> Option<ReleaseCheck> {
     let release: serde_json::Value = serde_json::from_str(body).ok()?;
     let tag = release.get("tag_name")?.as_str()?;
-    let expected = format!("SpyxFiles-{}-Setup.exe", tag.strip_prefix('v').unwrap_or(tag));
-    if !release.get("assets")?.as_array()?.iter().any(|asset| asset["name"].as_str() == Some(expected.as_str())) {
-        return None;
-    }
+    let ver = tag.strip_prefix('v').unwrap_or(tag);
+    let expected = format!("SpyxFiles-{ver}-Setup.exe");
+    let assets = release.get("assets")?.as_array()?;
+    let installer = assets.iter().find(|asset| asset["name"].as_str() == Some(expected.as_str()))?;
+    let download_url = installer.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+    let sha256_url = assets
+        .iter()
+        .find(|asset| asset["name"].as_str() == Some("SHA256SUMS.txt"))
+        .and_then(|asset| asset.get("browser_download_url"))
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
     Some(if stable_version(tag)? > stable_version(current)? {
-        ReleaseCheck::Available(tag.to_owned())
+        ReleaseCheck::Available { version: tag.to_owned(), download_url, sha256_url }
     } else {
         ReleaseCheck::Current
     })
+}
+
+fn parse_expected_sha256(sums: &str, filename: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?;
+        if name.eq_ignore_ascii_case(filename) && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            Some(hash.to_ascii_lowercase())
+        } else {
+            None
+        }
+    })
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+fn download_and_launch_update(
+    version: &str,
+    download_url: &str,
+    sha256_url: Option<&str>,
+    mut on_progress: impl FnMut(u8),
+) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+
+    if !download_url.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
+        return Err("Unexpected update download URL.".to_owned());
+    }
+    let ver = version.strip_prefix('v').unwrap_or(version);
+    let filename = format!("SpyxFiles-{ver}-Setup.exe");
+    let dest = std::env::temp_dir().join(&filename);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(300)))
+        .build()
+        .into();
+
+    let expected_hash = if let Some(url) = sha256_url {
+        if !url.starts_with(ALLOWED_DOWNLOAD_PREFIX) {
+            return Err("Unexpected checksum URL.".to_owned());
+        }
+        let sums = agent
+            .get(url)
+            .header("User-Agent", concat!("SpyxFiles/", env!("CARGO_PKG_VERSION")))
+            .call()
+            .map_err(|e| format!("Could not download checksum: {e}"))?
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| format!("Could not read checksum: {e}"))?;
+        parse_expected_sha256(&sums, &filename)
+    } else {
+        None
+    };
+
+    let mut resp = agent
+        .get(download_url)
+        .header("User-Agent", concat!("SpyxFiles/", env!("CARGO_PKG_VERSION")))
+        .call()
+        .map_err(|e| format!("Could not download update: {e}"))?;
+    let total = resp.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    let mut reader = resp.body_mut().as_reader();
+    let mut file = std::fs::File::create(&dest).map_err(|e| format!("Could not create temp installer: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut done = 0u64;
+    let mut last_pct = 255u8;
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| format!("Download interrupted: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n]).map_err(|e| format!("Could not write update: {e}"))?;
+        hasher.update(&buf[..n]);
+        done += n as u64;
+        if total > 0 {
+            let pct = ((done.saturating_mul(100)) / total).min(100) as u8;
+            if pct != last_pct {
+                last_pct = pct;
+                on_progress(pct);
+            }
+        }
+    }
+    file.flush().map_err(|e| format!("Could not finish writing update: {e}"))?;
+    drop(file);
+
+    if let Some(expected) = expected_hash {
+        let actual = hex_lower(&hasher.finalize());
+        if actual != expected {
+            let _ = std::fs::remove_file(&dest);
+            return Err("Downloaded update failed SHA-256 verification.".to_owned());
+        }
+    }
+
+    std::process::Command::new(&dest)
+        .arg("/S")
+        .spawn()
+        .map_err(|e| format!("Could not start installer: {e}"))?;
+    Ok(())
 }
 
 fn check_spyxfiles_release() -> Option<ReleaseCheck> {
@@ -6797,16 +6914,79 @@ pub(crate) fn schedule_release_checks(cx: &mut App) {
 }
 
 fn check_updates_now(cx: &mut App) {
-    if matches!(cx.try_global::<ReleaseCheck>(), Some(ReleaseCheck::Checking)) {
+    if matches!(
+        cx.try_global::<ReleaseCheck>(),
+        Some(ReleaseCheck::Checking | ReleaseCheck::Downloading { .. } | ReleaseCheck::Installing(_))
+    ) {
         return;
     }
     cx.set_global(ReleaseCheck::Checking);
     cx.spawn(async move |cx| {
         let result = cx.background_executor().spawn(async { check_spyxfiles_release() }).await;
         cx.update(|cx| {
-            cx.set_global(result.unwrap_or(ReleaseCheck::Failed));
+            cx.set_global(result.unwrap_or_else(|| ReleaseCheck::Failed("Could not check for updates. Try again or open GitHub Releases.".to_owned())));
             cx.refresh_windows();
         });
+    }).detach();
+}
+
+fn install_update_now(cx: &mut App) {
+    let Some(ReleaseCheck::Available { version, download_url, sha256_url }) = cx.try_global::<ReleaseCheck>().cloned() else {
+        return;
+    };
+    if download_url.is_empty() {
+        open_url(LATEST_RELEASE_URL);
+        return;
+    }
+    let pct_state = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let pct_worker = pct_state.clone();
+    let ver_worker = version.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    cx.set_global(ReleaseCheck::Downloading { version: version.clone(), pct: 0 });
+    std::thread::spawn(move || {
+        let res = download_and_launch_update(&ver_worker, &download_url, sha256_url.as_deref(), |pct| {
+            pct_worker.store(pct, std::sync::atomic::Ordering::Relaxed);
+        });
+        let _ = tx.send(res);
+    });
+    cx.spawn(async move |cx| {
+        let mut last_shown = 0u8;
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+            match rx.try_recv() {
+                Ok(Ok(())) => {
+                    cx.update(|cx| {
+                        cx.set_global(ReleaseCheck::Installing(version.clone()));
+                        cx.refresh_windows();
+                    });
+                    break;
+                }
+                Ok(Err(msg)) => {
+                    cx.update(|cx| {
+                        cx.set_global(ReleaseCheck::Failed(msg));
+                        cx.refresh_windows();
+                    });
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    let pct = pct_state.load(std::sync::atomic::Ordering::Relaxed);
+                    if pct != last_shown {
+                        last_shown = pct;
+                        cx.update(|cx| {
+                            cx.set_global(ReleaseCheck::Downloading { version: version.clone(), pct });
+                            cx.refresh_windows();
+                        });
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    cx.update(|cx| {
+                        cx.set_global(ReleaseCheck::Failed("Update download ended unexpectedly.".to_owned()));
+                        cx.refresh_windows();
+                    });
+                    break;
+                }
+            }
+        }
     }).detach();
 }
 
@@ -6816,17 +6996,27 @@ fn update_card(p: &Palette, cx: &App) -> AnyElement {
         ReleaseCheck::Idle => "Check GitHub for the latest stable SpyxFiles installer.".to_owned(),
         ReleaseCheck::Checking => "Checking for updates…".to_owned(),
         ReleaseCheck::Current => "SpyxFiles is up to date.".to_owned(),
-        ReleaseCheck::Available(version) => format!("SpyxFiles {version} is available."),
-        ReleaseCheck::Failed => "Could not check for updates. Try again or open GitHub Releases.".to_owned(),
+        ReleaseCheck::Available { version, .. } => format!("SpyxFiles {version} is available."),
+        ReleaseCheck::Downloading { version, pct } => format!("Downloading SpyxFiles {version}… {pct}%"),
+        ReleaseCheck::Installing(version) => format!("Installing SpyxFiles {version}… SpyxFiles will restart automatically."),
+        ReleaseCheck::Failed(msg) => msg.clone(),
     };
+    let busy = matches!(state, ReleaseCheck::Checking | ReleaseCheck::Downloading { .. } | ReleaseCheck::Installing(_));
+    let can_install = matches!(state, ReleaseCheck::Available { .. });
     let controls = h_flex().gap_2()
-        .children((!matches!(state, ReleaseCheck::Checking)).then(|| {
+        .children((!busy).then(|| {
             button("upd-check", p, "Check for updates", |window, cx| {
                 check_updates_now(cx);
                 window.refresh();
             })
         }))
-        .child(button("upd-web", p, if matches!(state, ReleaseCheck::Available(_)) { "Get update" } else { "Releases page" }, |_, _| {
+        .children(can_install.then(|| {
+            button("upd-install", p, "Install update", |window, cx| {
+                install_update_now(cx);
+                window.refresh();
+            })
+        }))
+        .child(button("upd-web", p, "Releases page", |_, _| {
             open_url(LATEST_RELEASE_URL);
         }));
     card(p, L::RefreshCw, t!("Güncellemeler"), Some(&text), controls.into_any_element())
@@ -6834,15 +7024,20 @@ fn update_card(p: &Palette, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod release_check_tests {
-    use super::{newer_release, ReleaseCheck};
+    use super::{newer_release, parse_expected_sha256, ReleaseCheck};
 
     #[test]
     fn stable_release_requires_spyxfiles_installer_and_compares_numerically() {
-        let release = r#"{"tag_name":"v1.3.12","assets":[{"name":"SpyxFiles-1.3.12-Setup.exe"}]}"#;
-        assert!(matches!(newer_release(release, "1.3.9"), Some(ReleaseCheck::Available(_))));
+        let release = r#"{"tag_name":"v1.3.12","assets":[{"name":"SpyxFiles-1.3.12-Setup.exe","browser_download_url":"https://github.com/xeomeoww/SpyxFiles/releases/download/v1.3.12/SpyxFiles-1.3.12-Setup.exe"}]}"#;
+        assert!(matches!(newer_release(release, "1.3.9"), Some(ReleaseCheck::Available { .. })));
         assert!(matches!(newer_release(release, "1.3.12"), Some(ReleaseCheck::Current)));
         assert!(matches!(newer_release(release, "2.0.0"), Some(ReleaseCheck::Current)));
         assert!(newer_release(&release.replace("SpyxFiles-", "rustyfiles-"), "1.3.9").is_none());
+        let sums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  SpyxFiles-1.3.12-Setup.exe\n";
+        assert_eq!(
+            parse_expected_sha256(sums, "SpyxFiles-1.3.12-Setup.exe").as_deref(),
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        );
         assert!(newer_release(&release.replace("v1.3.12", "v1.3.12-beta"), "1.3.9").is_none());
     }
 }
