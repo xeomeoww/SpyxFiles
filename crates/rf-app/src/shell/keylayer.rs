@@ -326,6 +326,13 @@ struct GpuiActions<'a> {
 
 impl Actions for GpuiActions<'_> {
     fn toggle_start(&mut self) -> bool {
+        let front = rf_win::window::foreground();
+        if front != 0 && rf_win::window::is_native_start(front) && !crate::dock::is_panel_open(self.cx) {
+            // An elevated/admin app caused Windows' default Start menu to open (UIPI blocked the mask key).
+            // Dismiss it cleanly instead of opening SpyxFiles Start alongside it.
+            rf_win::window::dismiss_native_start(front);
+            return true;
+        }
         crate::dock::toggle_start(self.cx)
     }
 
@@ -754,11 +761,8 @@ fn start(cx: &mut App) {
                 let front = rf_win::window::foreground();
                 if watch.changed(front) {
                     let (game, start) = rf_win::window::rivals_or_start(front);
-                    if watch.observe(front, (game || crate::dock::is_fullscreen(cx)) && !start
-                        && rf_win::single_instance::front_out_of_reach(), start)
-                        && rf_win::window::foreground() == front {
-                        crate::dock::recover_game_start(cx);
-                    }
+                    let _ = watch.observe(front, (game || crate::dock::is_fullscreen(cx)) && !start
+                        && rf_win::single_instance::front_out_of_reach(), start);
                 }
                 // Keep the tap counter alive while Windows-key handling is enabled.
                 // The companion only masks game taps. Never queue a

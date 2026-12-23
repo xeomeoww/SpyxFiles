@@ -160,6 +160,10 @@ pub fn toggle_start(cx: &mut App) -> bool {
     panel::toggle_start_reported(cx)
 }
 
+pub fn is_panel_open(cx: &App) -> bool {
+    panel::is_open(cx)
+}
+
 pub(crate) fn recover_game_start(cx: &mut App) {
     if !panel::is_open(cx) && !rf_win::dock::panel::any_button_down() {
         panel::toggle_start_reported(cx);

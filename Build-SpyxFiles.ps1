@@ -20,7 +20,7 @@ try {
     if ($check.ExitCode -ne 0) { throw "Embedded helper hash mismatch" }
     & $MakeNSIS /V2 "/DRELEASEDIR=$bin" SpyxFiles.nsi
     if ($LASTEXITCODE) { throw "Installer build failed" }
-    Get-FileHash .\SpyxFiles-1.3.15-Setup.exe
+    Get-FileHash .\SpyxFiles-1.3.16-Setup.exe
 } finally {
 
     Pop-Location

@@ -536,6 +536,23 @@ pub fn activate_start_panel(panel: isize, shell: isize) -> bool {
     is_foreground(panel)
 }
 
+/// Dismisses the open Windows 11 Start/Search window (`StartMenuExperienceHost.exe` /
+/// `SearchHost.exe`) by posting Escape directly to its verified HWND (never `SendInput`).
+pub fn dismiss_native_start(shell: isize) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN, WM_KEYUP};
+    const VK_ESCAPE: usize = 0x1B;
+    if shell == 0 || !is_native_start(shell) || foreground() != shell {
+        return false;
+    }
+    let shell_hwnd = HWND(shell as *mut _);
+    unsafe {
+        let _ = PostMessageW(Some(shell_hwnd), WM_KEYDOWN, WPARAM(VK_ESCAPE), LPARAM(0));
+        let _ = PostMessageW(Some(shell_hwnd), WM_KEYUP, WPARAM(VK_ESCAPE), LPARAM(0xC000_0001));
+    }
+    true
+}
+
 /// Use the same host list before opening the Dock and while restoring focus.
 pub fn is_native_start(hwnd: isize) -> bool {
     rivals_or_start(hwnd).1

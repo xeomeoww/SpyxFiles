@@ -10,7 +10,7 @@ using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("SpyxFiles Game Mode")]
 [assembly: AssemblyProduct("SpyxFiles")]
-[assembly: AssemblyVersion("1.3.15.0")]
+[assembly: AssemblyVersion("1.3.16.0")]
 
 internal static class GameMode {
     static readonly string Sid = WindowsIdentity.GetCurrent().User.Value;
